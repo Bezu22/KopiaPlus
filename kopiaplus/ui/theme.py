@@ -1,47 +1,63 @@
-"""Spójna, czytelna paleta kolorów i typografia dla interfejsu KopiaPlus."""
+"""
+Stonowana, poszarzona paleta kolorów i typografia dla KopiaPlus.
+
+Wszystkie kolory są definiowane jawnie (bez dziedziczenia po motywie Windows),
+dzięki czemu aplikacja wygląda tak samo czytelnie na Windows 7, 10 i 11 —
+niezależnie od trybu ciemnego/jasnego czy nakładek systemowych.
+"""
 
 from __future__ import annotations
 
-# Paleta (jasny, spokojny, wysokokontrastowy motyw — przyjazny dla oka)
-BG_APP = "#F4F6F9"
-BG_CARD = "#FFFFFF"
-BG_SUBTLE = "#F8FAFC"
-BG_SELECTED = "#EFF6FF"
-BG_SELECTED_WARN = "#FFFBEB"
+# Tła (przyjemne, poszarzone odcienie — zero rażącej bieli i zero smolistej czerni)
+BG_APP = "#CFD6DF"          # główne tło okna (stonowany szary)
+BG_HEADER = "#C4CCD7"       # górny pasek nagłówkowy
+BG_CARD = "#DDE3EB"         # karty sekcji (lekko jaśniejszy szary)
+BG_SUBTLE = "#D2D9E3"       # zagłębione panele (postęp, pasek statusu)
+BG_INPUT = "#E7ECF2"        # pola tekstowe i wiersze tabeli (miękki jasnoszary)
+BG_TABLE_HEAD = "#C9D2DD"   # nagłówki kolumn tabeli
 
-BORDER_DEFAULT = "#DDE3EC"
-BORDER_SELECTED = "#2563EB"
-BORDER_WARN = "#D97706"
+BG_SELECTED = "#C5D8EE"       # zaznaczona karta trybu
+BG_SELECTED_WARN = "#E6D9BB"  # zaznaczona karta trybu nadpisującego
 
-TEXT_PRIMARY = "#0F172A"
-TEXT_SECONDARY = "#475569"
-TEXT_MUTED = "#64748B"
+# Obramowania
+BORDER_DEFAULT = "#A7B3C3"
+BORDER_SELECTED = "#1D4ED8"
+BORDER_WARN = "#B45309"
 
-PRIMARY = "#2563EB"
-PRIMARY_HOVER = "#1D4ED8"
+# Tekst (wysoki kontrast na szarym tle, czytelny także na starszych monitorach)
+TEXT_PRIMARY = "#141C27"
+TEXT_SECONDARY = "#334155"
+TEXT_MUTED = "#4A596E"
 
-SUCCESS = "#15803D"
-SUCCESS_BG = "#ECFDF5"
-SUCCESS_BORDER = "#86EFAC"
-SUCCESS_BTN = "#16A34A"
-SUCCESS_BTN_HOVER = "#15803D"
+# Kolory akcji i stanów
+PRIMARY = "#1E56C5"
+PRIMARY_HOVER = "#1744A0"
 
-WARNING = "#B45309"
-WARNING_BG = "#FEF3C7"
-WARNING_BORDER = "#FCD34D"
+SUCCESS = "#14532D"
+SUCCESS_BG = "#C8DFD1"
+SUCCESS_BORDER = "#78AC8F"
+SUCCESS_BTN = "#15803D"
+SUCCESS_BTN_HOVER = "#116630"
 
-DANGER = "#B91C1C"
-DANGER_BG = "#FEF2F2"
-DANGER_BORDER = "#FCA5A5"
-DANGER_BTN = "#DC2626"
-DANGER_BTN_HOVER = "#B91C1C"
+WARNING = "#7C2D12"
+WARNING_BG = "#E8D9B5"
+WARNING_BORDER = "#C5A35E"
 
-INFO = "#1D4ED8"
-INFO_BG = "#EFF6FF"
-INFO_BORDER = "#BFDBFE"
+DANGER = "#991B1B"
+DANGER_BG = "#E7CBCB"
+DANGER_BORDER = "#C78A8A"
+DANGER_BTN = "#B91C1C"
+DANGER_BTN_HOVER = "#991B1B"
 
-NEUTRAL_BTN = "#E2E8F0"
-NEUTRAL_BTN_HOVER = "#CBD5E1"
-NEUTRAL_BTN_TEXT = "#1E293B"
+INFO = "#1E3A8A"
+INFO_BG = "#C8D9EE"
+INFO_BORDER = "#87A7D4"
+
+NEUTRAL_BTN = "#BCC6D4"
+NEUTRAL_BTN_HOVER = "#AAB6C7"
+NEUTRAL_BTN_TEXT = "#141C27"
+
+SCROLLBAR_BG = "#B5C0CE"
+SCROLLBAR_HOVER = "#94A2B5"
 
 FONT_FAMILY = "Segoe UI"

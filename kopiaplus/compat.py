@@ -147,6 +147,60 @@ def get_volume_filesystem(path: Path) -> Optional[str]:
     return None
 
 
+def show_native_error_box(title: str, message: str) -> None:
+    """Wyświetla natywne okno komunikatu Windows (działa nawet bez działającego Tk)."""
+    if os.name == "nt":
+        try:
+            mb_iconerror = 0x10
+            ctypes.windll.user32.MessageBoxW(0, message, title, mb_iconerror)  # type: ignore[attr-defined]
+            return
+        except Exception:
+            pass
+    if sys.stderr is not None:
+        try:
+            sys.stderr.write(f"[{title}] {message}\n")
+        except Exception:
+            pass
+
+
+def show_native_info_box(title: str, message: str) -> None:
+    """Wyświetla natywne okno informacyjne Windows (przydatne w trybie --windowed bez konsoli)."""
+    if os.name == "nt":
+        try:
+            mb_iconinfo = 0x40
+            ctypes.windll.user32.MessageBoxW(0, message, title, mb_iconinfo)  # type: ignore[attr-defined]
+            return
+        except Exception:
+            pass
+    if sys.stdout is not None:
+        try:
+            sys.stdout.write(f"{message}\n")
+        except Exception:
+            pass
+
+
+def log_startup_issue(message: str) -> Optional[Path]:
+    """Zapisuje komunikat startowy/błąd do pliku kopiaplus_startup.log bez rzucania wyjątków."""
+    import datetime
+
+    candidates = []
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / "kopiaplus_startup.log")
+    candidates.append(Path.home() / ".kopiaplus" / "kopiaplus_startup.log")
+
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    entry = f"[{stamp}] {get_system_summary()}\n{message}\n\n"
+    for path in candidates:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(entry)
+            return path
+        except OSError:
+            continue
+    return None
+
+
 def get_resource_path(filename: str) -> Optional[Path]:
     """
     Odnajduje plik zasobu (np. icon.ico) zarówno podczas uruchamiania ze źródeł,

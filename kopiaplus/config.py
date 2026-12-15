@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import sys
 import uuid
 from pathlib import Path
@@ -117,7 +118,7 @@ class ConfigManager:
             "last_state": self.last_state,
             "profiles": [profile_to_dict(p) for p in self.profiles],
         }
-        tmp_path = self.config_path.with_suffix(".json.tmp")
+        tmp_path = self.config_path.parent / f".{self.config_path.name}.{os.getpid()}.tmp"
         tmp_path.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
         )

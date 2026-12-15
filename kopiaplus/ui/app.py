@@ -1,4 +1,4 @@
-"""Główne okno aplikacji KopiaPlus — zaprojektowane z myślą o maksymalnej czytelności."""
+"""Główne okno aplikacji KopiaPlus — stonowany szary motyw, responsywny układ pod wysokie DPI."""
 
 from __future__ import annotations
 
@@ -31,7 +31,6 @@ from kopiaplus.models import (
     CopyProgress,
     CopyResult,
     ScanSummary,
-    UserDecision,
 )
 from kopiaplus.scanner import scan_folders
 from kopiaplus.ui import theme
@@ -61,6 +60,115 @@ def open_path_in_os(path: Path) -> None:
             subprocess.Popen(["xdg-open", str(path)])
     except OSError as exc:
         messagebox.showerror("Nie można otworzyć", f"Nie udało się otworzyć:\n{path}\n\n{exc}")
+
+
+def _ctk_dpi_scale(window: tk.Misc) -> float:
+    try:
+        scale = float(ctk.ScalingTracker.get_window_dpi_scaling(window))
+        return scale if scale > 0.5 else 1.0
+    except Exception:
+        return 1.0
+
+
+class ProfileNameDialog(ctk.CTkToplevel):
+    """Proste okno wpisania nazwy profilu w pełnej zgodności z paletą theme.py."""
+
+    def __init__(self, master: tk.Misc, initial_value: str = "") -> None:
+        super().__init__(master)
+        self.value: Optional[str] = None
+        self._var = tk.StringVar(value=initial_value)
+
+        self.title("KopiaPlus — Zapisz profil")
+        self.configure(fg_color=theme.BG_APP)
+        self.resizable(False, False)
+        self.transient(master)
+        self.grab_set()
+        apply_window_icon(self, is_ctk=True)
+
+        box = ctk.CTkFrame(self, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=18, pady=16)
+
+        ctk.CTkLabel(
+            box,
+            text="Podaj czytelną nazwę dla tego profilu:",
+            font=(theme.FONT_FAMILY, 13, "bold"),
+            text_color=theme.TEXT_PRIMARY,
+            anchor="w",
+        ).pack(fill="x", pady=(0, 4))
+
+        ctk.CTkLabel(
+            box,
+            text="Np. „Dokumenty -> Dysk USB” albo „Zdjęcia -> Dysk 1TB”",
+            font=(theme.FONT_FAMILY, 11),
+            text_color=theme.TEXT_SECONDARY,
+            anchor="w",
+        ).pack(fill="x", pady=(0, 10))
+
+        self._entry = ctk.CTkEntry(
+            box,
+            textvariable=self._var,
+            height=36,
+            font=(theme.FONT_FAMILY, 13),
+            fg_color=theme.BG_INPUT,
+            border_color=theme.BORDER_DEFAULT,
+            text_color=theme.TEXT_PRIMARY,
+            placeholder_text_color=theme.TEXT_MUTED,
+        )
+        self._entry.pack(fill="x", pady=(0, 14))
+        self._entry.bind("<Return>", lambda _e: self._ok())
+        self._entry.bind("<Escape>", lambda _e: self._cancel())
+
+        btns = ctk.CTkFrame(box, fg_color="transparent")
+        btns.pack(fill="x")
+
+        ctk.CTkButton(
+            btns,
+            text="Anuluj",
+            height=34,
+            width=100,
+            font=(theme.FONT_FAMILY, 12),
+            fg_color=theme.NEUTRAL_BTN,
+            hover_color=theme.NEUTRAL_BTN_HOVER,
+            text_color=theme.NEUTRAL_BTN_TEXT,
+            corner_radius=8,
+            command=self._cancel,
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            btns,
+            text="Zapisz profil",
+            height=34,
+            width=130,
+            font=(theme.FONT_FAMILY, 12, "bold"),
+            fg_color=theme.PRIMARY,
+            hover_color=theme.PRIMARY_HOVER,
+            text_color="#FFFFFF",
+            corner_radius=8,
+            command=self._ok,
+        ).pack(side="right")
+
+        self.update_idletasks()
+        scale = _ctk_dpi_scale(self)
+        eff_w = max(460, int(self.winfo_screenwidth() / scale))
+        eff_h = max(320, int(self.winfo_screenheight() / scale))
+        w = min(430, eff_w - 40)
+        h = 185
+        x = max(12, (eff_w - w) // 2)
+        y = max(12, (eff_h - h) // 2)
+        self.geometry(f"{w}x{h}+{x}+{y}")
+        self._entry.focus_set()
+
+    def _ok(self) -> None:
+        cleaned = self._var.get().strip()
+        if cleaned:
+            self.value = cleaned
+        self.grab_release()
+        self.destroy()
+
+    def _cancel(self) -> None:
+        self.value = None
+        self.grab_release()
+        self.destroy()
 
 
 class ModeOptionCard(ctk.CTkFrame):
@@ -93,7 +201,7 @@ class ModeOptionCard(ctk.CTkFrame):
         self._selected = False
 
         header = ctk.CTkFrame(self, fg_color="transparent")
-        header.pack(fill="x", padx=14, pady=(12, 4))
+        header.pack(fill="x", padx=12, pady=(10, 4))
 
         self._indicator = ctk.CTkLabel(
             header,
@@ -110,6 +218,7 @@ class ModeOptionCard(ctk.CTkFrame):
             font=(theme.FONT_FAMILY, 13, "bold"),
             text_color=theme.TEXT_PRIMARY,
             anchor="w",
+            justify="left",
         )
         self._title_lbl.pack(side="left", fill="x", expand=True)
 
@@ -132,9 +241,9 @@ class ModeOptionCard(ctk.CTkFrame):
             text_color=theme.TEXT_SECONDARY,
             anchor="w",
             justify="left",
-            wraplength=375,
+            wraplength=340,
         )
-        self._desc_lbl.pack(fill="x", padx=(42, 14), pady=(0, 12))
+        self._desc_lbl.pack(fill="x", padx=(38, 12), pady=(0, 10))
 
         widgets = [self, header, self._indicator, self._title_lbl, self._desc_lbl]
         if self._badge_lbl is not None:
@@ -145,6 +254,9 @@ class ModeOptionCard(ctk.CTkFrame):
     def _handle_click(self, _event: Any = None) -> None:
         if not self._disabled and self._on_select is not None:
             self._on_select(self.mode)
+
+    def set_wraplength(self, width_px: int) -> None:
+        self._desc_lbl.configure(wraplength=max(200, width_px))
 
     def set_selected(self, selected: bool) -> None:
         self._selected = selected
@@ -163,21 +275,17 @@ class ModeOptionCard(ctk.CTkFrame):
 
 
 class KopiaPlusApp(ctk.CTk):
-    """Główne okno aplikacji desktopowej KopiaPlus."""
+    """Główne okno aplikacji desktopowej KopiaPlus (stonowany szary, responsywny pod DPI)."""
 
     def __init__(self, config_manager: Optional[ConfigManager] = None) -> None:
-        super().__init__()
+        # Wymuś stały tryb niezależny od trybu ciemnego/jasnego systemu Windows
         ctk.set_appearance_mode("light")
+        super().__init__()
 
         self.config_manager = config_manager or ConfigManager()
         self.title(f"{__app_name__} — Bezpieczna kopia zapasowa")
         self.configure(fg_color=theme.BG_APP)
-        screen_w = self.winfo_screenwidth()
-        screen_h = self.winfo_screenheight()
-        init_w = min(960, max(780, screen_w - 60))
-        init_h = min(790, max(580, screen_h - 90))
-        self.geometry(f"{init_w}x{init_h}")
-        self.minsize(780, 560)
+        self._configure_dpi_safe_geometry()
         self.protocol("WM_DELETE_WINDOW", self._on_close_app)
         apply_window_icon(self, is_ctk=True)
 
@@ -206,6 +314,8 @@ class KopiaPlusApp(ctk.CTk):
         self._last_dest_path: Optional[Path] = None
         self._poll_job_id: Optional[str] = None
         self._mode_cards: Dict[ConflictMode, ModeOptionCard] = {}
+        self._mode_card_order: List[ConflictMode] = []
+        self._mode_cols = 0
 
         self._build_ui()
         self._restore_saved_state()
@@ -215,30 +325,46 @@ class KopiaPlusApp(ctk.CTk):
         self._refresh_validation()
         self._poll_ui_queue()
 
+    def _configure_dpi_safe_geometry(self) -> None:
+        """Dopasowuje rozmiar i pozycję okna nawet przy 150%/175% DPI i nietypowych ekranach."""
+        scale = _ctk_dpi_scale(self)
+        eff_w = max(560, int(self.winfo_screenwidth() / scale))
+        eff_h = max(440, int(self.winfo_screenheight() / scale))
+
+        init_w = min(920, eff_w - 44)
+        init_h = min(760, eff_h - 76)
+        min_w = min(560, init_w)
+        min_h = min(420, init_h)
+
+        x = max(10, (eff_w - init_w) // 2)
+        y = max(10, (eff_h - init_h) // 2)
+        self.geometry(f"{init_w}x{init_h}+{x}+{y}")
+        self.minsize(min_w, min_h)
+
     # ------------------------------------------------------------------
     # Budowa interfejsu
     # ------------------------------------------------------------------
     def _build_ui(self) -> None:
-        # Górny pasek nagłówkowy
+        # Górny pasek w układzie 2-wierszowym (zawsze czytelny także na wąskich ekranach / 150% DPI)
         top_bar = ctk.CTkFrame(
             self,
-            fg_color=theme.BG_CARD,
+            fg_color=theme.BG_HEADER,
             corner_radius=0,
             border_width=1,
             border_color=theme.BORDER_DEFAULT,
         )
         top_bar.pack(fill="x", side="top")
 
-        top_inner = ctk.CTkFrame(top_bar, fg_color="transparent")
-        top_inner.pack(fill="x", padx=22, pady=12)
+        top_row1 = ctk.CTkFrame(top_bar, fg_color="transparent")
+        top_row1.pack(fill="x", padx=18, pady=(10, 4))
 
-        brand_col = ctk.CTkFrame(top_inner, fg_color="transparent")
-        brand_col.pack(side="left")
+        brand_col = ctk.CTkFrame(top_row1, fg_color="transparent")
+        brand_col.pack(side="left", fill="x", expand=True)
 
         ctk.CTkLabel(
             brand_col,
             text=f"{__app_name__}",
-            font=(theme.FONT_FAMILY, 21, "bold"),
+            font=(theme.FONT_FAMILY, 20, "bold"),
             text_color=theme.PRIMARY,
             anchor="w",
         ).pack(anchor="w")
@@ -251,38 +377,53 @@ class KopiaPlusApp(ctk.CTk):
             anchor="w",
         ).pack(anchor="w")
 
-        # Pasek profili i raportów po prawej
-        tools_col = ctk.CTkFrame(top_inner, fg_color="transparent")
-        tools_col.pack(side="right")
+        ctk.CTkButton(
+            top_row1,
+            text="Raporty",
+            height=34,
+            width=92,
+            font=(theme.FONT_FAMILY, 12, "bold"),
+            fg_color=theme.INFO_BG,
+            hover_color="#B8CEE9",
+            text_color=theme.INFO,
+            border_width=1,
+            border_color=theme.INFO_BORDER,
+            corner_radius=8,
+            command=lambda: open_path_in_os(get_logs_dir()),
+        ).pack(side="right", padx=(10, 0))
+
+        top_row2 = ctk.CTkFrame(top_bar, fg_color="transparent")
+        top_row2.pack(fill="x", padx=18, pady=(2, 10))
 
         ctk.CTkLabel(
-            tools_col,
+            top_row2,
             text="Profil:",
             font=(theme.FONT_FAMILY, 12, "bold"),
             text_color=theme.TEXT_SECONDARY,
         ).pack(side="left", padx=(0, 6))
 
         self._profile_menu = ctk.CTkOptionMenu(
-            tools_col,
+            top_row2,
             variable=self._profile_var,
             values=[NO_PROFILE_LABEL],
-            width=195,
-            height=34,
+            width=210,
+            height=32,
             font=(theme.FONT_FAMILY, 12),
-            fg_color=theme.BG_SUBTLE,
+            fg_color=theme.BG_INPUT,
             button_color=theme.NEUTRAL_BTN,
             button_hover_color=theme.NEUTRAL_BTN_HOVER,
             text_color=theme.TEXT_PRIMARY,
             dropdown_fg_color=theme.BG_CARD,
+            dropdown_hover_color=theme.BG_SELECTED,
             dropdown_text_color=theme.TEXT_PRIMARY,
             command=self._on_profile_selected,
         )
         self._profile_menu.pack(side="left", padx=(0, 6))
 
         self._save_profile_btn = ctk.CTkButton(
-            tools_col,
+            top_row2,
             text="Zapisz profil",
-            height=34,
+            height=32,
             width=105,
             font=(theme.FONT_FAMILY, 12, "bold"),
             fg_color=theme.NEUTRAL_BTN,
@@ -294,9 +435,9 @@ class KopiaPlusApp(ctk.CTk):
         self._save_profile_btn.pack(side="left", padx=(0, 6))
 
         self._delete_profile_btn = ctk.CTkButton(
-            tools_col,
+            top_row2,
             text="Usuń",
-            height=34,
+            height=32,
             width=62,
             font=(theme.FONT_FAMILY, 12),
             fg_color=theme.BG_SUBTLE,
@@ -307,36 +448,33 @@ class KopiaPlusApp(ctk.CTk):
             corner_radius=8,
             command=self._on_delete_profile,
         )
-        self._delete_profile_btn.pack(side="left", padx=(0, 8))
-
-        ctk.CTkButton(
-            tools_col,
-            text="Raporty",
-            height=34,
-            width=82,
-            font=(theme.FONT_FAMILY, 12),
-            fg_color=theme.INFO_BG,
-            hover_color="#DBEAFE",
-            text_color=theme.INFO,
-            corner_radius=8,
-            command=lambda: open_path_in_os(get_logs_dir()),
-        ).pack(side="left")
+        self._delete_profile_btn.pack(side="left")
 
         # Główny przewijany obszar roboczy
         self._scroll = ctk.CTkScrollableFrame(
             self,
             fg_color=theme.BG_APP,
+            scrollbar_button_color=theme.SCROLLBAR_BG,
+            scrollbar_button_hover_color=theme.SCROLLBAR_HOVER,
             corner_radius=0,
         )
         self._scroll.pack(fill="both", expand=True, padx=0, pady=0)
 
-        body = ctk.CTkFrame(self._scroll, fg_color="transparent")
-        body.pack(fill="x", padx=22, pady=16)
+        self._body = ctk.CTkFrame(self._scroll, fg_color="transparent")
+        self._body.pack(fill="x", padx=18, pady=14)
 
-        self._build_step1_folders(body)
-        self._build_step2_modes(body)
-        self._build_advanced_section(body)
-        self._build_step3_actions_and_progress(body)
+        self._build_step1_folders(self._body)
+        self._build_step2_modes(self._body)
+        self._build_advanced_section(self._body)
+        self._build_step3_actions_and_progress(self._body)
+
+        self._body.bind("<Configure>", self._on_body_resize)
+
+    def _on_body_resize(self, event: Any) -> None:
+        avail = max(320, int(event.width) - 56)
+        self._folder_status_lbl.configure(wraplength=avail)
+        self._safe_lbl.configure(wraplength=avail)
+        self._relayout_mode_cards(int(event.width))
 
     def _make_section_card(
         self, parent: tk.Misc, step_num: str, title: str, subtitle: str
@@ -348,10 +486,10 @@ class KopiaPlusApp(ctk.CTk):
             border_width=1,
             border_color=theme.BORDER_DEFAULT,
         )
-        card.pack(fill="x", pady=(0, 14))
+        card.pack(fill="x", pady=(0, 12))
 
         head = ctk.CTkFrame(card, fg_color="transparent")
-        head.pack(fill="x", padx=18, pady=(14, 10))
+        head.pack(fill="x", padx=16, pady=(12, 8))
 
         badge = ctk.CTkLabel(
             head,
@@ -363,7 +501,7 @@ class KopiaPlusApp(ctk.CTk):
             text_color="#FFFFFF",
             font=(theme.FONT_FAMILY, 13, "bold"),
         )
-        badge.pack(side="left", padx=(0, 10))
+        badge.pack(side="left", padx=(0, 10), anchor="n")
 
         text_box = ctk.CTkFrame(head, fg_color="transparent")
         text_box.pack(side="left", fill="x", expand=True)
@@ -374,6 +512,7 @@ class KopiaPlusApp(ctk.CTk):
             font=(theme.FONT_FAMILY, 15, "bold"),
             text_color=theme.TEXT_PRIMARY,
             anchor="w",
+            justify="left",
         ).pack(fill="x")
 
         ctk.CTkLabel(
@@ -382,10 +521,11 @@ class KopiaPlusApp(ctk.CTk):
             font=(theme.FONT_FAMILY, 12),
             text_color=theme.TEXT_SECONDARY,
             anchor="w",
+            justify="left",
         ).pack(fill="x")
 
         content = ctk.CTkFrame(card, fg_color="transparent")
-        content.pack(fill="x", padx=18, pady=(0, 16))
+        content.pack(fill="x", padx=16, pady=(0, 14))
         return content
 
     def _build_step1_folders(self, parent: tk.Misc) -> None:
@@ -396,7 +536,6 @@ class KopiaPlusApp(ctk.CTk):
             subtitle="Wskaż, skąd chcesz skopiować pliki i gdzie zapisać ich kopię (np. dysk zewnętrzny USB).",
         )
 
-        # Folder źródłowy
         ctk.CTkLabel(
             content,
             text="Skąd kopiować (folder źródłowy):",
@@ -406,26 +545,27 @@ class KopiaPlusApp(ctk.CTk):
         ).pack(fill="x", pady=(0, 4))
 
         src_row = ctk.CTkFrame(content, fg_color="transparent")
-        src_row.pack(fill="x", pady=(0, 12))
+        src_row.pack(fill="x", pady=(0, 10))
 
         self._source_entry = ctk.CTkEntry(
             src_row,
             textvariable=self._source_var,
             placeholder_text="Np. C:\\Users\\Jan\\Dokumenty",
-            height=38,
+            height=36,
             font=(theme.FONT_FAMILY, 13),
-            fg_color=theme.BG_SUBTLE,
+            fg_color=theme.BG_INPUT,
             border_color=theme.BORDER_DEFAULT,
             text_color=theme.TEXT_PRIMARY,
+            placeholder_text_color=theme.TEXT_MUTED,
         )
-        self._source_entry.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        self._source_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
 
         self._browse_src_btn = ctk.CTkButton(
             src_row,
             text="Wybierz folder...",
-            height=38,
-            width=145,
-            font=(theme.FONT_FAMILY, 13, "bold"),
+            height=36,
+            width=140,
+            font=(theme.FONT_FAMILY, 12, "bold"),
             fg_color=theme.PRIMARY,
             hover_color=theme.PRIMARY_HOVER,
             text_color="#FFFFFF",
@@ -434,7 +574,6 @@ class KopiaPlusApp(ctk.CTk):
         )
         self._browse_src_btn.pack(side="right")
 
-        # Folder docelowy
         ctk.CTkLabel(
             content,
             text="Dokąd zapisać kopię (folder docelowy / dysk USB):",
@@ -450,20 +589,21 @@ class KopiaPlusApp(ctk.CTk):
             dst_row,
             textvariable=self._dest_var,
             placeholder_text="Np. E:\\Kopia_Dokumenty",
-            height=38,
+            height=36,
             font=(theme.FONT_FAMILY, 13),
-            fg_color=theme.BG_SUBTLE,
+            fg_color=theme.BG_INPUT,
             border_color=theme.BORDER_DEFAULT,
             text_color=theme.TEXT_PRIMARY,
+            placeholder_text_color=theme.TEXT_MUTED,
         )
-        self._dest_entry.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        self._dest_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
 
         self._browse_dst_btn = ctk.CTkButton(
             dst_row,
             text="Wybierz folder...",
-            height=38,
-            width=145,
-            font=(theme.FONT_FAMILY, 13, "bold"),
+            height=36,
+            width=140,
+            font=(theme.FONT_FAMILY, 12, "bold"),
             fg_color=theme.PRIMARY,
             hover_color=theme.PRIMARY_HOVER,
             text_color="#FFFFFF",
@@ -472,7 +612,6 @@ class KopiaPlusApp(ctk.CTk):
         )
         self._browse_dst_btn.pack(side="right")
 
-        # Baner walidacji / wolnego miejsca / wykrycia dysku USB
         self._folder_status_box = ctk.CTkFrame(
             content, fg_color=theme.BG_SUBTLE, corner_radius=8
         )
@@ -485,7 +624,7 @@ class KopiaPlusApp(ctk.CTk):
             text_color=theme.TEXT_SECONDARY,
             anchor="w",
             justify="left",
-            wraplength=820,
+            wraplength=760,
         )
         self._folder_status_lbl.pack(fill="x", padx=12, pady=7)
 
@@ -497,15 +636,11 @@ class KopiaPlusApp(ctk.CTk):
             subtitle="Nowe pliki kopiowane są zawsze. Poniżej zdecyduj, jak traktować pliki już obecne w folderze docelowym.",
         )
 
-        grid = ctk.CTkFrame(content, fg_color="transparent")
-        grid.pack(fill="x")
-        grid.grid_columnconfigure(0, weight=1, uniform="mode_col")
-        grid.grid_columnconfigure(1, weight=1, uniform="mode_col")
+        self._mode_grid = ctk.CTkFrame(content, fg_color="transparent")
+        self._mode_grid.pack(fill="x")
 
         cards_spec = [
             (
-                0,
-                0,
                 ConflictMode.UPDATE_NEWER,
                 "Aktualizuj tylko nowe i zmienione",
                 ConflictMode.UPDATE_NEWER.short_description_pl,
@@ -515,8 +650,6 @@ class KopiaPlusApp(ctk.CTk):
                 False,
             ),
             (
-                0,
-                1,
                 ConflictMode.SKIP_EXISTING,
                 "Tylko nowe pliki (nigdy nie nadpisuj)",
                 ConflictMode.SKIP_EXISTING.short_description_pl,
@@ -526,8 +659,6 @@ class KopiaPlusApp(ctk.CTk):
                 False,
             ),
             (
-                1,
-                0,
                 ConflictMode.ASK_USER,
                 "Pytaj mnie za każdym razem",
                 ConflictMode.ASK_USER.short_description_pl,
@@ -537,8 +668,6 @@ class KopiaPlusApp(ctk.CTk):
                 False,
             ),
             (
-                1,
-                1,
                 ConflictMode.OVERWRITE_ALL,
                 "Zastąp wszystkie pliki",
                 ConflictMode.OVERWRITE_ALL.short_description_pl,
@@ -549,9 +678,9 @@ class KopiaPlusApp(ctk.CTk):
             ),
         ]
 
-        for row, col, mode, title, desc, badge, b_bg, b_fg, is_warn in cards_spec:
+        for mode, title, desc, badge, b_bg, b_fg, is_warn in cards_spec:
             card = ModeOptionCard(
-                grid,
+                self._mode_grid,
                 mode=mode,
                 title=title,
                 description=desc,
@@ -561,12 +690,51 @@ class KopiaPlusApp(ctk.CTk):
                 is_warning_mode=is_warn,
                 on_select=self._select_mode,
             )
-            padx = (0, 6) if col == 0 else (6, 0)
-            pady = (0, 10) if row == 0 else (0, 0)
-            card.grid(row=row, column=col, sticky="nsew", padx=padx, pady=pady)
             self._mode_cards[mode] = card
+            self._mode_card_order.append(mode)
 
+        self._relayout_mode_cards(840)
         self._select_mode(ConflictMode.UPDATE_NEWER)
+
+    def _relayout_mode_cards(self, body_width: int) -> None:
+        """Przełącza karty trybów między układem 2-kolumnowym a 1-kolumnowym na wąskich ekranach."""
+        target_cols = 2 if body_width >= 700 else 1
+        card_wrap = (
+            max(220, (body_width - 140) // 2) if target_cols == 2 else max(240, body_width - 110)
+        )
+        for card in self._mode_cards.values():
+            card.set_wraplength(card_wrap)
+
+        if target_cols == self._mode_cols:
+            return
+        self._mode_cols = target_cols
+
+        for card in self._mode_cards.values():
+            card.grid_forget()
+
+        if target_cols == 2:
+            self._mode_grid.grid_columnconfigure(0, weight=1, uniform="mode_col")
+            self._mode_grid.grid_columnconfigure(1, weight=1, uniform="mode_col")
+            for idx, mode in enumerate(self._mode_card_order):
+                r, c = divmod(idx, 2)
+                self._mode_cards[mode].grid(
+                    row=r,
+                    column=c,
+                    sticky="nsew",
+                    padx=(0, 5) if c == 0 else (5, 0),
+                    pady=(0, 8) if r == 0 else (0, 0),
+                )
+        else:
+            self._mode_grid.grid_columnconfigure(0, weight=1, uniform="mode_col")
+            self._mode_grid.grid_columnconfigure(1, weight=0, uniform="")
+            for idx, mode in enumerate(self._mode_card_order):
+                self._mode_cards[mode].grid(
+                    row=idx,
+                    column=0,
+                    sticky="nsew",
+                    padx=0,
+                    pady=(0, 8) if idx < len(self._mode_card_order) - 1 else (0, 0),
+                )
 
     def _build_advanced_section(self, parent: tk.Misc) -> None:
         wrapper = ctk.CTkFrame(
@@ -576,13 +744,13 @@ class KopiaPlusApp(ctk.CTk):
             border_width=1,
             border_color=theme.BORDER_DEFAULT,
         )
-        wrapper.pack(fill="x", pady=(0, 14))
+        wrapper.pack(fill="x", pady=(0, 12))
 
         self._adv_toggle_btn = ctk.CTkButton(
             wrapper,
             text="▸  Dodatkowe ustawienia (filtry, weryfikacja SHA-256, rozpoznawanie dysku USB)",
             anchor="w",
-            height=40,
+            height=38,
             font=(theme.FONT_FAMILY, 12, "bold"),
             fg_color="transparent",
             hover_color=theme.BG_SUBTLE,
@@ -593,7 +761,6 @@ class KopiaPlusApp(ctk.CTk):
         self._adv_toggle_btn.pack(fill="x", padx=8, pady=4)
 
         self._adv_panel = ctk.CTkFrame(wrapper, fg_color="transparent")
-        # Domyślnie zwinięte, żeby nie przytłaczać nietechnicznego użytkownika
 
         self._chk_ignore_sys = ctk.CTkCheckBox(
             self._adv_panel,
@@ -603,6 +770,8 @@ class KopiaPlusApp(ctk.CTk):
             text_color=theme.TEXT_PRIMARY,
             fg_color=theme.PRIMARY,
             hover_color=theme.PRIMARY_HOVER,
+            border_color=theme.BORDER_DEFAULT,
+            checkmark_color="#FFFFFF",
         )
         self._chk_ignore_sys.pack(anchor="w", pady=(4, 8))
 
@@ -614,6 +783,8 @@ class KopiaPlusApp(ctk.CTk):
             text_color=theme.TEXT_PRIMARY,
             fg_color=theme.PRIMARY,
             hover_color=theme.PRIMARY_HOVER,
+            border_color=theme.BORDER_DEFAULT,
+            checkmark_color="#FFFFFF",
         )
         self._chk_verify_sha.pack(anchor="w", pady=(0, 8))
 
@@ -625,63 +796,68 @@ class KopiaPlusApp(ctk.CTk):
             text_color=theme.TEXT_PRIMARY,
             fg_color=theme.PRIMARY,
             hover_color=theme.PRIMARY_HOVER,
+            border_color=theme.BORDER_DEFAULT,
+            checkmark_color="#FFFFFF",
         )
         self._chk_compare_hash.pack(anchor="w", pady=(0, 10))
 
-        excl_row = ctk.CTkFrame(self._adv_panel, fg_color="transparent")
-        excl_row.pack(fill="x", pady=(0, 8))
-
         ctk.CTkLabel(
-            excl_row,
+            self._adv_panel,
             text="Dodatkowe wykluczenia (po przecinku, np. *.bak, temp, cache):",
             font=(theme.FONT_FAMILY, 12),
             text_color=theme.TEXT_SECONDARY,
-        ).pack(side="left", padx=(0, 10))
+            anchor="w",
+        ).pack(fill="x", pady=(0, 4))
 
         self._excludes_entry = ctk.CTkEntry(
-            excl_row,
+            self._adv_panel,
             textvariable=self._custom_excludes_var,
             placeholder_text="np. *.bak, *.tmp, cache",
             height=32,
             font=(theme.FONT_FAMILY, 12),
-            fg_color=theme.BG_SUBTLE,
+            fg_color=theme.BG_INPUT,
             border_color=theme.BORDER_DEFAULT,
+            text_color=theme.TEXT_PRIMARY,
+            placeholder_text_color=theme.TEXT_MUTED,
         )
-        self._excludes_entry.pack(side="left", fill="x", expand=True)
+        self._excludes_entry.pack(fill="x", pady=(0, 10))
 
-        bottom_adv = ctk.CTkFrame(self._adv_panel, fg_color="transparent")
-        bottom_adv.pack(fill="x", pady=(2, 6))
+        tol_row = ctk.CTkFrame(self._adv_panel, fg_color="transparent")
+        tol_row.pack(fill="x", pady=(0, 8))
 
         ctk.CTkLabel(
-            bottom_adv,
+            tol_row,
             text="Tolerancja czasu (s, dla dysków FAT32/exFAT):",
             font=(theme.FONT_FAMILY, 12),
             text_color=theme.TEXT_SECONDARY,
         ).pack(side="left", padx=(0, 8))
 
         self._tol_entry = ctk.CTkEntry(
-            bottom_adv,
+            tol_row,
             textvariable=self._tolerance_var,
             width=64,
             height=32,
             font=(theme.FONT_FAMILY, 12),
-            fg_color=theme.BG_SUBTLE,
+            fg_color=theme.BG_INPUT,
             border_color=theme.BORDER_DEFAULT,
+            text_color=theme.TEXT_PRIMARY,
         )
         self._tol_entry.pack(side="left")
 
         self._tag_usb_btn = ctk.CTkButton(
-            bottom_adv,
+            self._adv_panel,
             text="Oznacz dysk docelowy (rozpoznawanie USB przy zmianie litery)",
-            height=32,
+            height=34,
             font=(theme.FONT_FAMILY, 12),
             fg_color=theme.INFO_BG,
-            hover_color="#DBEAFE",
+            hover_color="#B8CEE9",
             text_color=theme.INFO,
+            border_width=1,
+            border_color=theme.INFO_BORDER,
             corner_radius=8,
             command=self._on_tag_usb_drive,
         )
-        self._tag_usb_btn.pack(side="right")
+        self._tag_usb_btn.pack(anchor="w", pady=(2, 4))
 
     def _build_step3_actions_and_progress(self, parent: tk.Misc) -> None:
         content = self._make_section_card(
@@ -691,7 +867,6 @@ class KopiaPlusApp(ctk.CTk):
             subtitle="Możesz najpierw uruchomić bezpieczny podgląd (bez kopiowania), albo od razu rozpocząć archiwizację.",
         )
 
-        # Pasek uspokajający
         safe_bar = ctk.CTkFrame(
             content,
             fg_color=theme.SUCCESS_BG,
@@ -700,7 +875,7 @@ class KopiaPlusApp(ctk.CTk):
             border_color=theme.SUCCESS_BORDER,
         )
         safe_bar.pack(fill="x", pady=(0, 12))
-        ctk.CTkLabel(
+        self._safe_lbl = ctk.CTkLabel(
             safe_bar,
             text=(
                 "Bezpieczeństwo danych: KopiaPlus nigdy nie kasuje plików z folderu docelowego. "
@@ -710,68 +885,69 @@ class KopiaPlusApp(ctk.CTk):
             text_color=theme.SUCCESS,
             anchor="w",
             justify="left",
-            wraplength=820,
-        ).pack(fill="x", padx=12, pady=8)
+            wraplength=760,
+        )
+        self._safe_lbl.pack(fill="x", padx=12, pady=8)
 
-        # Główne przyciski akcji
-        action_row = ctk.CTkFrame(content, fg_color="transparent")
-        action_row.pack(fill="x", pady=(0, 14))
+        # Przyciski główne w elastycznej 2-kolumnowej siatce (nie wychodzą poza ekran przy 150% DPI)
+        action_grid = ctk.CTkFrame(content, fg_color="transparent")
+        action_grid.pack(fill="x", pady=(0, 10))
+        action_grid.grid_columnconfigure((0, 1), weight=1, uniform="act")
 
         self._preview_btn = ctk.CTkButton(
-            action_row,
+            action_grid,
             text="Sprawdź przed kopiowaniem (Podgląd)",
             height=44,
-            width=290,
             font=(theme.FONT_FAMILY, 13, "bold"),
             fg_color=theme.INFO_BG,
-            hover_color="#DBEAFE",
+            hover_color="#B8CEE9",
             text_color=theme.INFO,
             border_width=1,
             border_color=theme.INFO_BORDER,
             corner_radius=10,
             command=self._on_preview_click,
         )
-        self._preview_btn.pack(side="left", padx=(0, 10))
+        self._preview_btn.grid(row=0, column=0, sticky="ew", padx=(0, 5))
 
         self._start_btn = ctk.CTkButton(
-            action_row,
+            action_grid,
             text="Rozpocznij kopiowanie",
             height=44,
-            width=240,
-            font=(theme.FONT_FAMILY, 14, "bold"),
+            font=(theme.FONT_FAMILY, 13, "bold"),
             fg_color=theme.SUCCESS_BTN,
             hover_color=theme.SUCCESS_BTN_HOVER,
             text_color="#FFFFFF",
             corner_radius=10,
             command=self._on_start_click,
         )
-        self._start_btn.pack(side="left")
+        self._start_btn.grid(row=0, column=1, sticky="ew", padx=(5, 0))
 
-        # Przyciski sterowania w trakcie pracy (po prawej)
-        self._cancel_btn = ctk.CTkButton(
-            action_row,
-            text="Przerwij",
-            height=44,
-            width=110,
-            font=(theme.FONT_FAMILY, 13, "bold"),
-            fg_color=theme.DANGER_BTN,
-            hover_color=theme.DANGER_BTN_HOVER,
-            text_color="#FFFFFF",
-            corner_radius=10,
-            command=self._on_cancel_click,
-        )
+        # Osobny wiersz sterowania aktywną operacją (Wstrzymaj / Przerwij)
+        self._run_controls_row = ctk.CTkFrame(content, fg_color="transparent")
+        self._run_controls_row.grid_columnconfigure((0, 1), weight=1, uniform="ctrl")
 
         self._pause_btn = ctk.CTkButton(
-            action_row,
+            self._run_controls_row,
             text="Wstrzymaj",
-            height=44,
-            width=120,
+            height=38,
             font=(theme.FONT_FAMILY, 13, "bold"),
             fg_color=theme.NEUTRAL_BTN,
             hover_color=theme.NEUTRAL_BTN_HOVER,
             text_color=theme.NEUTRAL_BTN_TEXT,
             corner_radius=10,
             command=self._on_pause_toggle,
+        )
+
+        self._cancel_btn = ctk.CTkButton(
+            self._run_controls_row,
+            text="Przerwij",
+            height=38,
+            font=(theme.FONT_FAMILY, 13, "bold"),
+            fg_color=theme.DANGER_BTN,
+            hover_color=theme.DANGER_BTN_HOVER,
+            text_color="#FFFFFF",
+            corner_radius=10,
+            command=self._on_cancel_click,
         )
 
         # Panel postępu
@@ -809,7 +985,7 @@ class KopiaPlusApp(ctk.CTk):
             prog_box,
             height=14,
             corner_radius=7,
-            fg_color="#E2E8F0",
+            fg_color=theme.BORDER_DEFAULT,
             progress_color=theme.PRIMARY,
         )
         self._progress_bar.pack(fill="x", padx=14, pady=(2, 8))
@@ -831,43 +1007,41 @@ class KopiaPlusApp(ctk.CTk):
             text_color=theme.TEXT_MUTED,
             anchor="w",
         )
-        self._current_file_lbl.pack(fill="x", padx=14, pady=(0, 8))
-
-        # Liczniki + przyciski po zakończeniu
-        bottom_prog = ctk.CTkFrame(prog_box, fg_color="transparent")
-        bottom_prog.pack(fill="x", padx=14, pady=(0, 12))
+        self._current_file_lbl.pack(fill="x", padx=14, pady=(0, 6))
 
         self._counters_lbl = ctk.CTkLabel(
-            bottom_prog,
+            prog_box,
             text="Nowe: 0   |   Zastąpione: 0   |   Pominięte: 0   |   Błędy: 0",
             font=(theme.FONT_FAMILY, 12, "bold"),
             text_color=theme.TEXT_PRIMARY,
             anchor="w",
         )
-        self._counters_lbl.pack(side="left")
+        self._counters_lbl.pack(fill="x", padx=14, pady=(0, 8))
 
+        self._post_btns_row = ctk.CTkFrame(prog_box, fg_color="transparent")
+        self._open_report_btn = ctk.CTkButton(
+            self._post_btns_row,
+            text="Otwórz raport",
+            height=32,
+            font=(theme.FONT_FAMILY, 12, "bold"),
+            fg_color=theme.INFO_BG,
+            hover_color="#B8CEE9",
+            text_color=theme.INFO,
+            border_width=1,
+            border_color=theme.INFO_BORDER,
+            corner_radius=8,
+            command=self._on_open_report,
+        )
         self._open_dest_btn = ctk.CTkButton(
-            bottom_prog,
+            self._post_btns_row,
             text="Otwórz folder docelowy",
-            height=30,
+            height=32,
             font=(theme.FONT_FAMILY, 12),
             fg_color=theme.NEUTRAL_BTN,
             hover_color=theme.NEUTRAL_BTN_HOVER,
             text_color=theme.NEUTRAL_BTN_TEXT,
             corner_radius=8,
             command=self._on_open_dest,
-        )
-
-        self._open_report_btn = ctk.CTkButton(
-            bottom_prog,
-            text="Otwórz raport",
-            height=30,
-            font=(theme.FONT_FAMILY, 12, "bold"),
-            fg_color=theme.INFO_BG,
-            hover_color="#DBEAFE",
-            text_color=theme.INFO,
-            corner_radius=8,
-            command=self._on_open_report,
         )
 
     # ------------------------------------------------------------------
@@ -884,7 +1058,7 @@ class KopiaPlusApp(ctk.CTk):
             self._adv_toggle_btn.configure(
                 text="▾  Dodatkowe ustawienia (filtry, weryfikacja SHA-256, rozpoznawanie dysku USB)"
             )
-            self._adv_panel.pack(fill="x", padx=18, pady=(0, 12))
+            self._adv_panel.pack(fill="x", padx=16, pady=(0, 12))
         else:
             self._adv_toggle_btn.configure(
                 text="▸  Dodatkowe ustawienia (filtry, weryfikacja SHA-256, rozpoznawanie dysku USB)"
@@ -914,8 +1088,7 @@ class KopiaPlusApp(ctk.CTk):
     def _get_time_tolerance(self) -> float:
         raw = self._tolerance_var.get().strip().replace(",", ".")
         try:
-            val = float(raw)
-            return max(0.0, val)
+            return max(0.0, float(raw))
         except ValueError:
             return 2.0
 
@@ -972,7 +1145,9 @@ class KopiaPlusApp(ctk.CTk):
         last_prof = self.config_manager.last_profile_name
         if last_prof and self.config_manager.get_profile(last_prof):
             self._profile_var.set(last_prof)
-            self._apply_profile(self.config_manager.get_profile(last_prof))  # type: ignore[arg-type]
+            prof = self.config_manager.get_profile(last_prof)
+            if prof is not None:
+                self._apply_profile(prof)
             return
 
         st = self.config_manager.last_state
@@ -1070,14 +1245,13 @@ class KopiaPlusApp(ctk.CTk):
             )
             return
 
-        dialog = ctk.CTkInputDialog(
-            text="Podaj czytelną nazwę dla tego profilu (np. „Dokumenty -> Dysk USB”):",
-            title="Zapisz profil",
-        )
-        name = dialog.get_input()
-        if not name or not name.strip():
+        current_name = self._profile_var.get()
+        initial = "" if current_name == NO_PROFILE_LABEL else current_name
+        dlg = ProfileNameDialog(self, initial_value=initial)
+        self.wait_window(dlg)
+        if not dlg.value:
             return
-        clean_name = name.strip()
+        clean_name = dlg.value
 
         profile = BackupProfile(
             name=clean_name,
@@ -1188,17 +1362,18 @@ class KopiaPlusApp(ctk.CTk):
         if busy:
             self._preview_btn.configure(state="disabled")
             self._start_btn.configure(state="disabled")
-            self._open_report_btn.pack_forget()
-            self._open_dest_btn.pack_forget()
-            self._cancel_btn.pack(side="right")
+            self._post_btns_row.pack_forget()
+            self._pause_btn.grid_forget()
+            self._cancel_btn.grid_forget()
+            self._run_controls_row.pack(fill="x", pady=(0, 10))
             if allow_pause:
                 self._pause_btn.configure(text="Wstrzymaj")
-                self._pause_btn.pack(side="right", padx=(0, 8))
+                self._pause_btn.grid(row=0, column=0, sticky="ew", padx=(0, 5))
+                self._cancel_btn.grid(row=0, column=1, sticky="ew", padx=(5, 0))
             else:
-                self._pause_btn.pack_forget()
+                self._cancel_btn.grid(row=0, column=0, columnspan=2, sticky="ew")
         else:
-            self._cancel_btn.pack_forget()
-            self._pause_btn.pack_forget()
+            self._run_controls_row.pack_forget()
             self._is_paused = False
             self._pause_event.set()
             self._refresh_validation()
@@ -1362,7 +1537,6 @@ class KopiaPlusApp(ctk.CTk):
                     self._ui_queue.put(("backup_cancelled_during_scan", None))
                     return
 
-                # Sprawdź wolne miejsce przed zapisem pierwszego bajtu
                 if plan.has_enough_space is False:
                     resp_q: "queue.Queue[bool]" = queue.Queue(maxsize=1)
                     self._ui_queue.put(("low_space_prompt", (plan, resp_q)))
@@ -1418,7 +1592,7 @@ class KopiaPlusApp(ctk.CTk):
             )
             if rel:
                 self._current_file_lbl.configure(
-                    text=f"Sprawdzanie: {truncate_middle(rel, 76)}"
+                    text=f"Sprawdzanie: {truncate_middle(rel, 64)}"
                 )
 
         elif event_type == "scan_done":
@@ -1493,7 +1667,7 @@ class KopiaPlusApp(ctk.CTk):
             )
             if prog.current_file:
                 self._current_file_lbl.configure(
-                    text=f"Bieżący plik: {truncate_middle(prog.current_file, 76)}"
+                    text=f"Bieżący plik: {truncate_middle(prog.current_file, 64)}"
                 )
 
             counter_parts = [
@@ -1557,7 +1731,7 @@ class KopiaPlusApp(ctk.CTk):
             )
             self._current_file_lbl.configure(
                 text=(
-                    f"Raport zapisano w: {truncate_middle(str(result.log_path), 72)}"
+                    f"Raport zapisano w: {truncate_middle(str(result.log_path), 64)}"
                     if result.log_path
                     else "Gotowe."
                 )
@@ -1574,10 +1748,17 @@ class KopiaPlusApp(ctk.CTk):
             )
             self._counters_lbl.configure(text="   |   ".join(counter_parts))
 
+            has_post = False
+            self._open_report_btn.pack_forget()
+            self._open_dest_btn.pack_forget()
             if result.log_path and result.log_path.exists():
-                self._open_report_btn.pack(side="right", padx=(8, 0))
+                self._open_report_btn.pack(side="left", padx=(0, 8))
+                has_post = True
             if result.dest_dir.exists():
-                self._open_dest_btn.pack(side="right")
+                self._open_dest_btn.pack(side="left")
+                has_post = True
+            if has_post:
+                self._post_btns_row.pack(fill="x", padx=14, pady=(0, 12))
 
             self._show_finish_summary_popup(result)
 

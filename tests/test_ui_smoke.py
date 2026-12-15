@@ -1,4 +1,4 @@
-"""Smoke-testy obu warstw GUI (nowoczesnej i klasycznej), ikony oraz warstwy zgodności."""
+"""Smoke-testy obu warstw GUI (nowoczesnej i klasycznej), responsywności, ikony i startu."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import main as app_main
 from kopiaplus import compat
 from kopiaplus.config import ConfigManager
 from kopiaplus.models import ConflictMode, ConflictPromptInfo
@@ -15,13 +16,14 @@ from kopiaplus.scanner import scan_folders
 from kopiaplus.ui.app_tk import (
     ClassicConflictDialog,
     ClassicPreviewDialog,
+    ClassicProfileNameDialog,
     KopiaPlusClassicApp,
 )
 from kopiaplus.utils import to_fs_path
 
 try:
     import customtkinter  # noqa: F401
-    from kopiaplus.ui.app import KopiaPlusApp
+    from kopiaplus.ui.app import KopiaPlusApp, ProfileNameDialog
     from kopiaplus.ui.conflict_dialog import ConflictDialog
     from kopiaplus.ui.preview_dialog import PreviewDialog
 
@@ -50,6 +52,19 @@ class TestCompatAndUI(unittest.TestCase):
         self.assertIsNotNone(icon_path)
         assert icon_path is not None
         self.assertTrue(icon_path.exists())
+
+    def test_main_fallback_survives_when_stderr_is_none(self) -> None:
+        """W trybie PyInstaller --windowed sys.stderr ma wartość None — fallback nie może się wyłożyć."""
+        with mock.patch.object(app_main, "detect_preferred_ui", return_value=("modern", "test")), mock.patch(
+            "kopiaplus.ui.app.run_gui", side_effect=RuntimeError("CTk init error")
+        ), mock.patch("kopiaplus.ui.app_tk.run_classic_gui") as mock_classic, mock.patch.object(
+            app_main, "log_startup_issue", return_value=None
+        ), mock.patch.object(
+            app_main.sys, "stderr", None
+        ):
+            rc = app_main.main(["--ui", "auto"])
+            self.assertEqual(rc, 0)
+            mock_classic.assert_called_once()
 
     def test_windows_long_path_prefix(self) -> None:
         if os.name != "nt":
@@ -83,7 +98,16 @@ class TestCompatAndUI(unittest.TestCase):
                     app._select_mode(mode)
                 app._toggle_advanced()
                 app._toggle_advanced()
+                app._relayout_mode_cards(560)
+                self.assertEqual(app._mode_cols, 1)
+                app._relayout_mode_cards(840)
+                self.assertEqual(app._mode_cols, 2)
                 app.update_idletasks()
+
+                prof_dlg = ProfileNameDialog(app, initial_value="Test")
+                prof_dlg.withdraw()
+                prof_dlg.update_idletasks()
+                prof_dlg._cancel()
 
                 summary = scan_folders(src, dst, ConflictMode.UPDATE_NEWER)
                 preview = PreviewDialog(app, summary)
@@ -130,7 +154,16 @@ class TestCompatAndUI(unittest.TestCase):
                     app._select_mode(mode)
                 app._toggle_advanced()
                 app._toggle_advanced()
+                app._relayout_mode_cards(560)
+                self.assertEqual(app._mode_cols, 1)
+                app._relayout_mode_cards(840)
+                self.assertEqual(app._mode_cols, 2)
                 app.update_idletasks()
+
+                prof_dlg = ClassicProfileNameDialog(app, initial_value="Test")
+                prof_dlg.withdraw()
+                prof_dlg.update_idletasks()
+                prof_dlg._cancel()
 
                 summary = scan_folders(src, dst, ConflictMode.UPDATE_NEWER)
                 preview = ClassicPreviewDialog(app, summary)

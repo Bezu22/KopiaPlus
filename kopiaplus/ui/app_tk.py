@@ -1,8 +1,10 @@
 """
 Klasyczny interfejs graficzny KopiaPlus oparty wyłącznie o wbudowany moduł tkinter/ttk.
 
-Zapewnia pełną zgodność ze starszymi systemami (Windows 7 / 8.1, Python 3.8+)
-oraz działa bez żadnych zewnętrznych bibliotek także na Windows 10 i 11.
+Używa motywu 'clam' z jawnie zdefiniowaną poszarzoną paletą (theme.py),
+dzięki czemu wygląd jest w 100% niezależny od motywu systemu Windows (7 / 8.1 / 10 / 11,
+tryb ciemny, wysoki kontrast, klasyczny Windows 7) oraz responsywny na małych ekranach
+i wysokim skalowaniu DPI ('duże ikony').
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ import sys
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, ttk
 from typing import Any, Dict, List, Optional, Tuple
 
 from kopiaplus import __app_name__, __version__
@@ -68,8 +70,204 @@ def open_path_in_os(path: Path) -> None:
         messagebox.showerror("Nie można otworzyć", f"Nie udało się otworzyć:\n{path}\n\n{exc}")
 
 
+def _configure_os_independent_ttk_styles(root: tk.Misc) -> None:
+    """
+    Wymusza motyw 'clam' i jawne kolory dla wszystkich kontrolek ttk,
+    odcinając wygląd aplikacji od kolorystyki narzucanej przez Windows.
+    """
+    style = ttk.Style(root)
+    try:
+        style.theme_use("clam")
+    except tk.TclError:
+        pass
+
+    style.configure(
+        "Kopia.TEntry",
+        fieldbackground=theme.BG_INPUT,
+        foreground=theme.TEXT_PRIMARY,
+        bordercolor=theme.BORDER_DEFAULT,
+        lightcolor=theme.BORDER_DEFAULT,
+        darkcolor=theme.BORDER_DEFAULT,
+        insertcolor=theme.TEXT_PRIMARY,
+        padding=4,
+    )
+    style.map(
+        "Kopia.TEntry",
+        fieldbackground=[("disabled", theme.BG_SUBTLE)],
+        foreground=[("disabled", theme.TEXT_MUTED)],
+    )
+
+    style.configure(
+        "Kopia.TCombobox",
+        fieldbackground=theme.BG_INPUT,
+        background=theme.NEUTRAL_BTN,
+        foreground=theme.TEXT_PRIMARY,
+        arrowcolor=theme.TEXT_PRIMARY,
+        bordercolor=theme.BORDER_DEFAULT,
+        lightcolor=theme.BORDER_DEFAULT,
+        darkcolor=theme.BORDER_DEFAULT,
+        padding=4,
+    )
+    style.map(
+        "Kopia.TCombobox",
+        fieldbackground=[("readonly", theme.BG_INPUT), ("disabled", theme.BG_SUBTLE)],
+        foreground=[("readonly", theme.TEXT_PRIMARY), ("disabled", theme.TEXT_MUTED)],
+        background=[("active", theme.NEUTRAL_BTN_HOVER)],
+    )
+
+    style.configure(
+        "Kopia.Horizontal.TProgressbar",
+        background=theme.PRIMARY,
+        troughcolor=theme.BORDER_DEFAULT,
+        bordercolor=theme.BORDER_DEFAULT,
+        lightcolor=theme.PRIMARY,
+        darkcolor=theme.PRIMARY,
+        thickness=14,
+    )
+
+    style.configure(
+        "Kopia.Vertical.TScrollbar",
+        background=theme.SCROLLBAR_BG,
+        troughcolor=theme.BG_SUBTLE,
+        bordercolor=theme.BORDER_DEFAULT,
+        arrowcolor=theme.TEXT_PRIMARY,
+    )
+    style.map("Kopia.Vertical.TScrollbar", background=[("active", theme.SCROLLBAR_HOVER)])
+
+    style.configure(
+        "Kopia.Treeview",
+        background=theme.BG_INPUT,
+        foreground=theme.TEXT_PRIMARY,
+        fieldbackground=theme.BG_INPUT,
+        bordercolor=theme.BORDER_DEFAULT,
+        rowheight=24,
+        font=(theme.FONT_FAMILY, 9),
+    )
+    style.configure(
+        "Kopia.Treeview.Heading",
+        background=theme.BG_TABLE_HEAD,
+        foreground=theme.TEXT_PRIMARY,
+        bordercolor=theme.BORDER_DEFAULT,
+        font=(theme.FONT_FAMILY, 9, "bold"),
+        relief="flat",
+    )
+    style.map(
+        "Kopia.Treeview",
+        background=[("selected", theme.BG_SELECTED)],
+        foreground=[("selected", theme.TEXT_PRIMARY)],
+    )
+
+    # Kolory rozwijanej listy Combobox (odporne na tryb ciemny / wysoki kontrast Windows)
+    root.option_add("*TCombobox*Listbox.background", theme.BG_INPUT)
+    root.option_add("*TCombobox*Listbox.foreground", theme.TEXT_PRIMARY)
+    root.option_add("*TCombobox*Listbox.selectBackground", theme.BG_SELECTED)
+    root.option_add("*TCombobox*Listbox.selectForeground", theme.TEXT_PRIMARY)
+
+
+class ClassicProfileNameDialog(tk.Toplevel):
+    """Okno wpisania nazwy profilu w spójnej szarej kolorystyce."""
+
+    def __init__(self, master: tk.Misc, initial_value: str = "") -> None:
+        super().__init__(master)
+        self.value: Optional[str] = None
+        self._var = tk.StringVar(value=initial_value)
+
+        self.title("KopiaPlus — Zapisz profil")
+        self.configure(bg=theme.BG_APP)
+        self.resizable(False, False)
+        self.transient(master)
+        self.grab_set()
+        apply_window_icon(self, is_ctk=False)
+
+        box = tk.Frame(self, bg=theme.BG_APP)
+        box.pack(fill="both", expand=True, padx=16, pady=14)
+
+        tk.Label(
+            box,
+            text="Podaj czytelną nazwę dla tego profilu:",
+            font=(theme.FONT_FAMILY, 10, "bold"),
+            bg=theme.BG_APP,
+            fg=theme.TEXT_PRIMARY,
+            anchor="w",
+        ).pack(fill="x", pady=(0, 3))
+
+        tk.Label(
+            box,
+            text="Np. „Dokumenty -> Dysk USB” albo „Zdjęcia -> Dysk 1TB”",
+            font=(theme.FONT_FAMILY, 9),
+            bg=theme.BG_APP,
+            fg=theme.TEXT_SECONDARY,
+            anchor="w",
+        ).pack(fill="x", pady=(0, 8))
+
+        self._entry = ttk.Entry(
+            box,
+            textvariable=self._var,
+            font=(theme.FONT_FAMILY, 10),
+            style="Kopia.TEntry",
+        )
+        self._entry.pack(fill="x", pady=(0, 12))
+        self._entry.bind("<Return>", lambda _e: self._ok())
+        self._entry.bind("<Escape>", lambda _e: self._cancel())
+
+        btns = tk.Frame(box, bg=theme.BG_APP)
+        btns.pack(fill="x")
+
+        tk.Button(
+            btns,
+            text="Anuluj",
+            font=(theme.FONT_FAMILY, 9),
+            bg=theme.NEUTRAL_BTN,
+            fg=theme.NEUTRAL_BTN_TEXT,
+            activebackground=theme.NEUTRAL_BTN_HOVER,
+            activeforeground=theme.NEUTRAL_BTN_TEXT,
+            relief="flat",
+            padx=12,
+            pady=5,
+            cursor="hand2",
+            command=self._cancel,
+        ).pack(side="left")
+
+        tk.Button(
+            btns,
+            text="Zapisz profil",
+            font=(theme.FONT_FAMILY, 9, "bold"),
+            bg=theme.PRIMARY,
+            fg="#FFFFFF",
+            activebackground=theme.PRIMARY_HOVER,
+            activeforeground="#FFFFFF",
+            relief="flat",
+            padx=14,
+            pady=5,
+            cursor="hand2",
+            command=self._ok,
+        ).pack(side="right")
+
+        self.update_idletasks()
+        sw = self.winfo_screenwidth()
+        sh = self.winfo_screenheight()
+        w = min(420, max(320, sw - 40))
+        h = min(170, max(150, sh - 80))
+        x = max(10, (sw - w) // 2)
+        y = max(10, (sh - h) // 2)
+        self.geometry(f"{w}x{h}+{x}+{y}")
+        self._entry.focus_set()
+
+    def _ok(self) -> None:
+        cleaned = self._var.get().strip()
+        if cleaned:
+            self.value = cleaned
+        self.grab_release()
+        self.destroy()
+
+    def _cancel(self) -> None:
+        self.value = None
+        self.grab_release()
+        self.destroy()
+
+
 class ClassicConflictDialog(tk.Toplevel):
-    """Modalne okno wyboru działania w trybie 'Pytaj użytkownika' (czysty tkinter)."""
+    """Modalne okno wyboru działania w trybie 'Pytaj użytkownika' (czysty tkinter, responsywne)."""
 
     def __init__(self, master: tk.Misc, info: ConflictPromptInfo) -> None:
         super().__init__(master)
@@ -79,26 +277,25 @@ class ClassicConflictDialog(tk.Toplevel):
 
         self.title("KopiaPlus — Plik już istnieje")
         self.configure(bg=theme.BG_APP)
-        self.resizable(False, False)
+        self.resizable(True, True)
         self.transient(master)
         self.grab_set()
-        apply_window_icon(self, is_ctk=False)
         self.protocol("WM_DELETE_WINDOW", self._confirm_cancel)
         apply_window_icon(self, is_ctk=False)
 
         self._build_ui()
-        self._center_on_parent(master)
+        self._fit_and_center()
 
-    def _center_on_parent(self, master: tk.Misc) -> None:
+    def _fit_and_center(self) -> None:
         self.update_idletasks()
-        w = max(610, self.winfo_reqwidth())
-        h = self.winfo_reqheight()
-        try:
-            x = master.winfo_rootx() + (master.winfo_width() - w) // 2
-            y = master.winfo_rooty() + (master.winfo_height() - h) // 2
-        except tk.TclError:
-            x, y = 180, 120
-        self.geometry(f"{w}x{h}+{max(20, x)}+{max(20, y)}")
+        sw = self.winfo_screenwidth()
+        sh = self.winfo_screenheight()
+        w = min(620, max(460, sw - 40))
+        h = min(max(430, self.winfo_reqheight() + 16), max(360, sh - 76))
+        self.minsize(min(460, w), min(360, h))
+        x = max(10, (sw - w) // 2)
+        y = max(10, (sh - h) // 2)
+        self.geometry(f"{w}x{h}+{x}+{y}")
 
     def _comparison_badge(self) -> Tuple[str, str, str]:
         diff_time = self.info.source_mtime - self.info.dest_mtime
@@ -110,41 +307,68 @@ class ClassicConflictDialog(tk.Toplevel):
             return f"Plik ze źródła jest NOWSZY{extra}", theme.INFO_BG, theme.INFO
         if diff_time < -tol:
             extra = " (ten sam rozmiar)" if size_same else " (inny rozmiar)"
-            return f"UWAGA: Plik w kopii jest NOWSZY niż źródło{extra}", theme.WARNING_BG, theme.WARNING
+            return (
+                f"UWAGA: Plik w kopii jest NOWSZY niż źródło{extra}",
+                theme.WARNING_BG,
+                theme.WARNING,
+            )
         if not size_same:
             return "Pliki mają tę samą datę, ale RÓŻNY rozmiar", theme.WARNING_BG, theme.WARNING
-        return "Pliki wyglądają na identyczne (taka sama data i rozmiar)", theme.SUCCESS_BG, theme.SUCCESS
+        return (
+            "Pliki wyglądają na identyczne (taka sama data i rozmiar)",
+            theme.SUCCESS_BG,
+            theme.SUCCESS,
+        )
 
     def _build_ui(self) -> None:
-        box = tk.Frame(self, bg=theme.BG_APP)
-        box.pack(fill="both", expand=True, padx=18, pady=16)
+        wrap = tk.Frame(self, bg=theme.BG_APP)
+        wrap.pack(fill="both", expand=True)
+
+        canvas = tk.Canvas(wrap, bg=theme.BG_APP, highlightthickness=0)
+        vsb = ttk.Scrollbar(
+            wrap, orient="vertical", command=canvas.yview, style="Kopia.Vertical.TScrollbar"
+        )
+        canvas.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+
+        box = tk.Frame(canvas, bg=theme.BG_APP)
+        win_id = canvas.create_window((0, 0), window=box, anchor="nw")
+        box.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win_id, width=e.width))
+
+        inner = tk.Frame(box, bg=theme.BG_APP)
+        inner.pack(fill="both", expand=True, padx=16, pady=14)
 
         tk.Label(
-            box,
+            inner,
             text="Taki plik już istnieje w folderze docelowym",
-            font=(theme.FONT_FAMILY, 13, "bold"),
+            font=(theme.FONT_FAMILY, 12, "bold"),
             bg=theme.BG_APP,
             fg=theme.TEXT_PRIMARY,
             anchor="w",
         ).pack(fill="x")
 
         file_card = tk.Frame(
-            box, bg=theme.BG_CARD, highlightbackground=theme.BORDER_DEFAULT, highlightthickness=1
+            inner,
+            bg=theme.BG_CARD,
+            highlightbackground=theme.BORDER_DEFAULT,
+            highlightthickness=1,
         )
-        file_card.pack(fill="x", pady=(10, 8))
+        file_card.pack(fill="x", pady=(8, 8))
 
         tk.Label(
             file_card,
-            text=truncate_middle(self.info.relative_path.name, 60),
+            text=truncate_middle(self.info.relative_path.name, 54),
             font=(theme.FONT_FAMILY, 11, "bold"),
             bg=theme.BG_CARD,
             fg=theme.TEXT_PRIMARY,
             anchor="w",
-        ).pack(fill="x", padx=12, pady=(8, 2))
+        ).pack(fill="x", padx=10, pady=(7, 2))
 
         parent_str = str(self.info.relative_path.parent)
         loc = (
-            f"Folder: {truncate_middle(parent_str, 60)}"
+            f"Folder: {truncate_middle(parent_str, 54)}"
             if parent_str and parent_str != "."
             else "Główny folder kopii"
         )
@@ -155,21 +379,23 @@ class ClassicConflictDialog(tk.Toplevel):
             bg=theme.BG_CARD,
             fg=theme.TEXT_SECONDARY,
             anchor="w",
-        ).pack(fill="x", padx=12, pady=(0, 8))
+        ).pack(fill="x", padx=10, pady=(0, 7))
 
         badge_text, badge_bg, badge_fg = self._comparison_badge()
         tk.Label(
-            box,
+            inner,
             text=badge_text,
-            font=(theme.FONT_FAMILY, 10, "bold"),
+            font=(theme.FONT_FAMILY, 9, "bold"),
             bg=badge_bg,
             fg=badge_fg,
             anchor="w",
             padx=10,
-            pady=7,
-        ).pack(fill="x", pady=(0, 10))
+            pady=6,
+            wraplength=500,
+            justify="left",
+        ).pack(fill="x", pady=(0, 8))
 
-        cols = tk.Frame(box, bg=theme.BG_APP)
+        cols = tk.Frame(inner, bg=theme.BG_APP)
         cols.pack(fill="x", pady=(0, 10))
         cols.grid_columnconfigure(0, weight=1, uniform="c")
         cols.grid_columnconfigure(1, weight=1, uniform="c")
@@ -181,7 +407,7 @@ class ClassicConflictDialog(tk.Toplevel):
             format_bytes(self.info.source_size),
             format_timestamp(self.info.source_mtime),
             theme.PRIMARY,
-            (0, 5),
+            (0, 4),
         )
         self._make_card(
             cols,
@@ -190,44 +416,52 @@ class ClassicConflictDialog(tk.Toplevel):
             format_bytes(self.info.dest_size),
             format_timestamp(self.info.dest_mtime),
             theme.TEXT_SECONDARY,
-            (5, 0),
+            (4, 0),
         )
 
         tk.Checkbutton(
-            box,
+            inner,
             text="Zastosuj ten wybór dla wszystkich kolejnych powtarzających się plików",
             variable=self._apply_all_var,
             bg=theme.BG_APP,
             fg=theme.TEXT_PRIMARY,
+            selectcolor=theme.BG_INPUT,
             activebackground=theme.BG_APP,
-            font=(theme.FONT_FAMILY, 10),
+            activeforeground=theme.TEXT_PRIMARY,
+            font=(theme.FONT_FAMILY, 9),
+            wraplength=500,
+            justify="left",
         ).pack(anchor="w", pady=(0, 10))
 
-        btns = tk.Frame(box, bg=theme.BG_APP)
+        btns = tk.Frame(inner, bg=theme.BG_APP)
         btns.pack(fill="x", pady=(0, 6))
         btns.grid_columnconfigure((0, 1, 2), weight=1, uniform="b")
 
         tk.Button(
             btns,
-            text="Pomiń\n(zostaw plik w kopii)",
-            font=(theme.FONT_FAMILY, 10, "bold"),
+            text="Pomiń\n(zostaw w kopii)",
+            font=(theme.FONT_FAMILY, 9, "bold"),
             bg=theme.NEUTRAL_BTN,
             fg=theme.NEUTRAL_BTN_TEXT,
+            activebackground=theme.NEUTRAL_BTN_HOVER,
+            activeforeground=theme.NEUTRAL_BTN_TEXT,
             relief="flat",
-            padx=8,
+            padx=6,
             pady=8,
             cursor="hand2",
             command=lambda: self._choose(UserDecision.SKIP),
-        ).grid(row=0, column=0, sticky="ew", padx=(0, 5))
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 4))
 
         tk.Button(
             btns,
             text="Zastąp\n(nadpisz nowym)",
-            font=(theme.FONT_FAMILY, 10, "bold"),
+            font=(theme.FONT_FAMILY, 9, "bold"),
             bg=theme.PRIMARY,
             fg="#FFFFFF",
+            activebackground=theme.PRIMARY_HOVER,
+            activeforeground="#FFFFFF",
             relief="flat",
-            padx=8,
+            padx=6,
             pady=8,
             cursor="hand2",
             command=lambda: self._choose(UserDecision.OVERWRITE),
@@ -235,28 +469,30 @@ class ClassicConflictDialog(tk.Toplevel):
 
         tk.Button(
             btns,
-            text="Zachowaj oba\n(zapisz jako kopię)",
-            font=(theme.FONT_FAMILY, 10, "bold"),
+            text="Zachowaj oba\n(zapisz kopię)",
+            font=(theme.FONT_FAMILY, 9, "bold"),
             bg=theme.SUCCESS_BTN,
             fg="#FFFFFF",
+            activebackground=theme.SUCCESS_BTN_HOVER,
+            activeforeground="#FFFFFF",
             relief="flat",
-            padx=8,
+            padx=6,
             pady=8,
             cursor="hand2",
             command=lambda: self._choose(UserDecision.KEEP_BOTH),
-        ).grid(row=0, column=2, sticky="ew", padx=(5, 0))
+        ).grid(row=0, column=2, sticky="ew", padx=(4, 0))
 
         keep_name = generate_keep_both_path(self.info.dest_path).name
         tk.Label(
-            box,
-            text=f"Opcja „Zachowaj oba” zapisze nowy plik jako: {truncate_middle(keep_name, 52)}",
-            font=(theme.FONT_FAMILY, 9),
+            inner,
+            text=f"„Zachowaj oba” zapisze nowy plik jako: {truncate_middle(keep_name, 48)}",
+            font=(theme.FONT_FAMILY, 8),
             bg=theme.BG_APP,
             fg=theme.TEXT_MUTED,
             anchor="w",
         ).pack(fill="x", pady=(2, 8))
 
-        footer = tk.Frame(box, bg=theme.BG_APP)
+        footer = tk.Frame(inner, bg=theme.BG_APP)
         footer.pack(fill="x")
         tk.Button(
             footer,
@@ -264,6 +500,8 @@ class ClassicConflictDialog(tk.Toplevel):
             font=(theme.FONT_FAMILY, 9),
             bg=theme.DANGER_BG,
             fg=theme.DANGER,
+            activebackground="#DCB8B8",
+            activeforeground=theme.DANGER,
             relief="solid",
             bd=1,
             padx=10,
@@ -283,17 +521,20 @@ class ClassicConflictDialog(tk.Toplevel):
         padx: Tuple[int, int],
     ) -> None:
         card = tk.Frame(
-            parent, bg=theme.BG_CARD, highlightbackground=theme.BORDER_DEFAULT, highlightthickness=1
+            parent,
+            bg=theme.BG_CARD,
+            highlightbackground=theme.BORDER_DEFAULT,
+            highlightthickness=1,
         )
         card.grid(row=0, column=col, sticky="nsew", padx=padx)
         tk.Label(
             card,
             text=title,
-            font=(theme.FONT_FAMILY, 10, "bold"),
+            font=(theme.FONT_FAMILY, 9, "bold"),
             bg=theme.BG_CARD,
             fg=accent,
             anchor="w",
-        ).pack(fill="x", padx=10, pady=(8, 4))
+        ).pack(fill="x", padx=8, pady=(7, 3))
         tk.Label(
             card,
             text=f"Rozmiar:  {size_txt}",
@@ -301,15 +542,15 @@ class ClassicConflictDialog(tk.Toplevel):
             bg=theme.BG_CARD,
             fg=theme.TEXT_PRIMARY,
             anchor="w",
-        ).pack(fill="x", padx=10, pady=2)
+        ).pack(fill="x", padx=8, pady=1)
         tk.Label(
             card,
-            text=f"Zmodyfikowano:  {date_txt}",
-            font=(theme.FONT_FAMILY, 9),
+            text=f"Data:  {date_txt}",
+            font=(theme.FONT_FAMILY, 8),
             bg=theme.BG_CARD,
             fg=theme.TEXT_SECONDARY,
             anchor="w",
-        ).pack(fill="x", padx=10, pady=(2, 8))
+        ).pack(fill="x", padx=8, pady=(1, 7))
 
     def _choose(self, decision: UserDecision) -> None:
         self.result = ConflictResolution(
@@ -340,34 +581,33 @@ class ClassicPreviewDialog(tk.Toplevel):
 
         self.title("KopiaPlus — Podgląd przed kopiowaniem")
         self.configure(bg=theme.BG_APP)
-        self.geometry("880x600")
-        self.minsize(740, 480)
         self.transient(master)
         self.grab_set()
         apply_window_icon(self, is_ctk=False)
 
         self._build_ui()
-        self._center_on_parent(master)
+        self._fit_and_center()
         self._populate_table()
 
-    def _center_on_parent(self, master: tk.Misc) -> None:
+    def _fit_and_center(self) -> None:
         self.update_idletasks()
-        w, h = 880, 600
-        try:
-            x = master.winfo_rootx() + (master.winfo_width() - w) // 2
-            y = master.winfo_rooty() + (master.winfo_height() - h) // 2
-        except tk.TclError:
-            x, y = 100, 80
-        self.geometry(f"{w}x{h}+{max(20, x)}+{max(20, y)}")
+        sw = self.winfo_screenwidth()
+        sh = self.winfo_screenheight()
+        w = min(880, max(520, sw - 40))
+        h = min(600, max(380, sh - 76))
+        self.minsize(min(520, w), min(360, h))
+        x = max(10, (sw - w) // 2)
+        y = max(10, (sh - h) // 2)
+        self.geometry(f"{w}x{h}+{x}+{y}")
 
     def _build_ui(self) -> None:
         root = tk.Frame(self, bg=theme.BG_APP)
-        root.pack(fill="both", expand=True, padx=16, pady=14)
+        root.pack(fill="both", expand=True, padx=14, pady=12)
 
         tk.Label(
             root,
             text="Podgląd zmian — jeszcze nic nie zostało skopiowane",
-            font=(theme.FONT_FAMILY, 13, "bold"),
+            font=(theme.FONT_FAMILY, 12, "bold"),
             bg=theme.BG_APP,
             fg=theme.TEXT_PRIMARY,
             anchor="w",
@@ -385,7 +625,7 @@ class ClassicPreviewDialog(tk.Toplevel):
             bg=theme.BG_APP,
             fg=theme.TEXT_SECONDARY,
             anchor="w",
-        ).pack(fill="x", pady=(2, 10))
+        ).pack(fill="x", pady=(2, 8))
 
         # Karty statystyk
         cards = tk.Frame(root, bg=theme.BG_APP)
@@ -394,18 +634,22 @@ class ClassicPreviewDialog(tk.Toplevel):
 
         stats = [
             (0, "Nowe pliki", self.summary.new_count, self.summary.new_bytes, theme.SUCCESS, theme.SUCCESS_BG),
-            (1, "Zastąpi / zaktualizuje", self.summary.overwrite_count, self.summary.overwrite_bytes, theme.PRIMARY, theme.INFO_BG),
-            (2, "Zapyta o decyzję", self.summary.ask_count, self.summary.ask_bytes, theme.WARNING, theme.WARNING_BG if self.summary.ask_count > 0 else theme.BG_CARD),
-            (3, "Bez zmian (pominięte)", self.summary.skip_count, self.summary.skip_bytes, theme.TEXT_SECONDARY, theme.BG_CARD),
+            (1, "Zastąpi / aktualizuje", self.summary.overwrite_count, self.summary.overwrite_bytes, theme.PRIMARY, theme.INFO_BG),
+            (2, "Do decyzji", self.summary.ask_count, self.summary.ask_bytes, theme.WARNING, theme.WARNING_BG if self.summary.ask_count > 0 else theme.BG_CARD),
+            (3, "Pominięte", self.summary.skip_count, self.summary.skip_bytes, theme.TEXT_SECONDARY, theme.BG_CARD),
         ]
         for col, title, cnt, sz, fg, bg in stats:
             c = tk.Frame(cards, bg=bg, highlightbackground=theme.BORDER_DEFAULT, highlightthickness=1)
-            c.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 4, 0 if col == 3 else 4))
-            tk.Label(c, text=title, font=(theme.FONT_FAMILY, 9), bg=bg, fg=theme.TEXT_SECONDARY, anchor="w").pack(fill="x", padx=10, pady=(6, 0))
-            tk.Label(c, text=str(cnt), font=(theme.FONT_FAMILY, 16, "bold"), bg=bg, fg=fg, anchor="w").pack(fill="x", padx=10)
-            tk.Label(c, text=format_bytes(sz), font=(theme.FONT_FAMILY, 8), bg=bg, fg=theme.TEXT_MUTED, anchor="w").pack(fill="x", padx=10, pady=(0, 6))
+            c.grid(
+                row=0,
+                column=col,
+                sticky="nsew",
+                padx=(0 if col == 0 else 3, 0 if col == 3 else 3),
+            )
+            tk.Label(c, text=title, font=(theme.FONT_FAMILY, 8), bg=bg, fg=theme.TEXT_SECONDARY, anchor="w").pack(fill="x", padx=8, pady=(5, 0))
+            tk.Label(c, text=str(cnt), font=(theme.FONT_FAMILY, 15, "bold"), bg=bg, fg=fg, anchor="w").pack(fill="x", padx=8)
+            tk.Label(c, text=format_bytes(sz), font=(theme.FONT_FAMILY, 8), bg=bg, fg=theme.TEXT_MUTED, anchor="w").pack(fill="x", padx=8, pady=(0, 5))
 
-        # Pasek miejsca na dysku
         needed = self.summary.planned_transfer_bytes
         free = self.summary.dest_free_bytes
         if self.summary.has_enough_space is False:
@@ -415,7 +659,7 @@ class ClassicPreviewDialog(tk.Toplevel):
             s_bg, s_fg = theme.SUCCESS_BG, theme.SUCCESS
             s_txt = (
                 f"Do skopiowania: {self.summary.planned_transfer_count} plików ({format_bytes(needed)})  •  "
-                f"Wolne miejsce na dysku: {format_bytes(free)} — wystarczy miejsca."
+                f"Wolne miejsce: {format_bytes(free)} — wystarczy miejsca."
             )
         else:
             s_bg, s_fg = theme.INFO_BG, theme.INFO
@@ -430,56 +674,74 @@ class ClassicPreviewDialog(tk.Toplevel):
             anchor="w",
             padx=10,
             pady=6,
+            wraplength=760,
+            justify="left",
         ).pack(fill="x", pady=(0, 8))
 
-        # Filtry
-        f_row = tk.Frame(root, bg=theme.BG_APP)
-        f_row.pack(fill="x", pady=(0, 6))
-        for key, label in [
+        # Filtry w siatce 2x3 (nie ucinają się na wąskich ekranach)
+        f_grid = tk.Frame(root, bg=theme.BG_APP)
+        f_grid.pack(fill="x", pady=(0, 4))
+        f_grid.grid_columnconfigure((0, 1, 2), weight=1, uniform="fg")
+
+        defs = [
             ("TO_COPY", f"Do skopiowania ({self.summary.planned_transfer_count})"),
             ("NEW", f"Nowe ({self.summary.new_count})"),
             ("OVERWRITE", f"Zastąpione ({self.summary.overwrite_count})"),
             ("ASK", f"Do decyzji ({self.summary.ask_count})"),
             ("SKIP", f"Pominięte ({self.summary.skip_count})"),
             ("ALL", f"Wszystkie ({self.summary.total_files_scanned})"),
-        ]:
+        ]
+        for idx, (key, label) in enumerate(defs):
+            r, c = divmod(idx, 3)
             b = tk.Button(
-                f_row,
+                f_grid,
                 text=label,
-                font=(theme.FONT_FAMILY, 9),
+                font=(theme.FONT_FAMILY, 8, "bold"),
                 relief="flat",
-                padx=8,
+                padx=6,
                 pady=4,
                 cursor="hand2",
                 command=lambda k=key: self._set_filter(k),
             )
-            b.pack(side="left", padx=(0, 5))
+            b.grid(row=r, column=c, sticky="ew", padx=2, pady=2)
             self._filter_buttons[key] = b
 
         self._limit_lbl = tk.Label(
-            f_row, text="", font=(theme.FONT_FAMILY, 8), bg=theme.BG_APP, fg=theme.TEXT_MUTED
+            root,
+            text="",
+            font=(theme.FONT_FAMILY, 8),
+            bg=theme.BG_APP,
+            fg=theme.TEXT_MUTED,
+            anchor="e",
         )
-        self._limit_lbl.pack(side="right")
+        self._limit_lbl.pack(fill="x", pady=(0, 4))
 
-        # Tabela
         t_frame = tk.Frame(
             root, bg=theme.BG_CARD, highlightbackground=theme.BORDER_DEFAULT, highlightthickness=1
         )
-        t_frame.pack(fill="both", expand=True, pady=(0, 10))
+        t_frame.pack(fill="both", expand=True, pady=(0, 8))
 
         self.tree = ttk.Treeview(
-            t_frame, columns=("path", "size", "action", "reason"), show="headings"
+            t_frame,
+            columns=("path", "size", "action", "reason"),
+            show="headings",
+            style="Kopia.Treeview",
         )
         self.tree.heading("path", text="Plik", anchor="w")
         self.tree.heading("size", text="Rozmiar", anchor="e")
         self.tree.heading("action", text="Co zrobi program", anchor="w")
         self.tree.heading("reason", text="Szczegóły", anchor="w")
-        self.tree.column("path", width=340, minwidth=160, anchor="w")
-        self.tree.column("size", width=90, minwidth=75, anchor="e", stretch=False)
-        self.tree.column("action", width=145, minwidth=110, anchor="w", stretch=False)
-        self.tree.column("reason", width=220, minwidth=120, anchor="w")
+        self.tree.column("path", width=260, minwidth=130, anchor="w")
+        self.tree.column("size", width=85, minwidth=70, anchor="e", stretch=False)
+        self.tree.column("action", width=130, minwidth=100, anchor="w", stretch=False)
+        self.tree.column("reason", width=180, minwidth=110, anchor="w")
 
-        vsb = ttk.Scrollbar(t_frame, orient="vertical", command=self.tree.yview)
+        vsb = ttk.Scrollbar(
+            t_frame,
+            orient="vertical",
+            command=self.tree.yview,
+            style="Kopia.Vertical.TScrollbar",
+        )
         self.tree.configure(yscrollcommand=vsb.set)
         self.tree.pack(side="left", fill="both", expand=True, padx=(4, 0), pady=4)
         vsb.pack(side="right", fill="y", pady=4)
@@ -489,12 +751,14 @@ class ClassicPreviewDialog(tk.Toplevel):
         tk.Button(
             footer,
             text="Zamknij podgląd",
-            font=(theme.FONT_FAMILY, 10),
+            font=(theme.FONT_FAMILY, 9),
             bg=theme.NEUTRAL_BTN,
             fg=theme.NEUTRAL_BTN_TEXT,
+            activebackground=theme.NEUTRAL_BTN_HOVER,
+            activeforeground=theme.NEUTRAL_BTN_TEXT,
             relief="flat",
-            padx=14,
-            pady=7,
+            padx=12,
+            pady=6,
             cursor="hand2",
             command=self._close,
         ).pack(side="left")
@@ -503,16 +767,18 @@ class ClassicPreviewDialog(tk.Toplevel):
         tk.Button(
             footer,
             text=(
-                f"Rozpocznij kopiowanie ({self.summary.planned_transfer_count} plików)"
+                f"Rozpocznij kopiowanie ({self.summary.planned_transfer_count})"
                 if can_copy
                 else "Wszystkie pliki są już aktualne"
             ),
-            font=(theme.FONT_FAMILY, 10, "bold"),
+            font=(theme.FONT_FAMILY, 9, "bold"),
             bg=theme.SUCCESS_BTN if can_copy else theme.NEUTRAL_BTN,
             fg="#FFFFFF" if can_copy else theme.TEXT_MUTED,
+            activebackground=theme.SUCCESS_BTN_HOVER if can_copy else theme.NEUTRAL_BTN,
+            activeforeground="#FFFFFF",
             relief="flat",
-            padx=16,
-            pady=7,
+            padx=14,
+            pady=6,
             state="normal" if can_copy else "disabled",
             cursor="hand2" if can_copy else "arrow",
             command=self._confirm_start,
@@ -528,9 +794,19 @@ class ClassicPreviewDialog(tk.Toplevel):
     def _refresh_filter_styles(self) -> None:
         for k, btn in self._filter_buttons.items():
             if k == self._active_filter:
-                btn.configure(bg=theme.PRIMARY, fg="#FFFFFF")
+                btn.configure(
+                    bg=theme.PRIMARY,
+                    fg="#FFFFFF",
+                    activebackground=theme.PRIMARY_HOVER,
+                    activeforeground="#FFFFFF",
+                )
             else:
-                btn.configure(bg=theme.NEUTRAL_BTN, fg=theme.NEUTRAL_BTN_TEXT)
+                btn.configure(
+                    bg=theme.NEUTRAL_BTN,
+                    fg=theme.NEUTRAL_BTN_TEXT,
+                    activebackground=theme.NEUTRAL_BTN_HOVER,
+                    activeforeground=theme.NEUTRAL_BTN_TEXT,
+                )
 
     def _filtered_items(self) -> List[FilePlanItem]:
         items = self.summary.items
@@ -566,7 +842,7 @@ class ClassicPreviewDialog(tk.Toplevel):
                 text=f"Pokazano pierwsze {MAX_PREVIEW_ROWS} z {len(filtered)} plików"
             )
         else:
-            self._limit_lbl.configure(text=f"Pozycji: {len(filtered)}")
+            self._limit_lbl.configure(text=f"Pozycji na liście: {len(filtered)}")
 
     def _confirm_start(self) -> None:
         self.start_confirmed = True
@@ -626,6 +902,7 @@ class ClassicModeCard(tk.Frame):
             bg=theme.BG_CARD,
             fg=theme.TEXT_PRIMARY,
             anchor="w",
+            justify="left",
         )
         self._title_lbl.pack(side="left", fill="x", expand=True)
 
@@ -648,9 +925,9 @@ class ClassicModeCard(tk.Frame):
             fg=theme.TEXT_SECONDARY,
             anchor="w",
             justify="left",
-            wraplength=360,
+            wraplength=320,
         )
-        self._desc_lbl.pack(fill="x", padx=(30, 10), pady=(0, 8))
+        self._desc_lbl.pack(fill="x", padx=(28, 10), pady=(0, 8))
 
         widgets: List[tk.Widget] = [
             self,
@@ -667,6 +944,9 @@ class ClassicModeCard(tk.Frame):
     def _handle_click(self, _event: Any = None) -> None:
         if not self._disabled and self._on_select is not None:
             self._on_select(self.mode)
+
+    def set_wraplength(self, width_px: int) -> None:
+        self._desc_lbl.configure(wraplength=max(190, width_px))
 
     def set_selected(self, selected: bool) -> None:
         if selected:
@@ -692,30 +972,25 @@ class ClassicModeCard(tk.Frame):
 
 
 class KopiaPlusClassicApp(tk.Tk):
-    """Pełnofunkcjonalne okno KopiaPlus w trybie klasycznym (Windows 7 / 8.1 / 10 / 11)."""
+    """Pełnofunkcjonalne okno KopiaPlus w trybie klasycznym (niezależne od motywu Windows)."""
 
     def __init__(self, config_manager: Optional[ConfigManager] = None) -> None:
         super().__init__()
         self.config_manager = config_manager or ConfigManager()
         self.title(f"{__app_name__} {__version__} — Bezpieczna kopia zapasowa (Tryb klasyczny)")
         self.configure(bg=theme.BG_APP)
+        _configure_os_independent_ttk_styles(self)
+
         screen_w = self.winfo_screenwidth()
         screen_h = self.winfo_screenheight()
-        init_w = min(930, max(760, screen_w - 60))
-        init_h = min(740, max(560, screen_h - 90))
-        self.geometry(f"{init_w}x{init_h}")
-        self.minsize(760, 540)
+        init_w = min(900, max(540, screen_w - 44))
+        init_h = min(720, max(420, screen_h - 80))
+        x = max(10, (screen_w - init_w) // 2)
+        y = max(10, (screen_h - init_h) // 2)
+        self.geometry(f"{init_w}x{init_h}+{x}+{y}")
+        self.minsize(min(540, init_w), min(400, init_h))
         self.protocol("WM_DELETE_WINDOW", self._on_close_app)
         apply_window_icon(self, is_ctk=False)
-
-        style = ttk.Style(self)
-        for preferred in ("vista", "xpnative", "clam"):
-            if preferred in style.theme_names():
-                try:
-                    style.theme_use(preferred)
-                    break
-                except tk.TclError:
-                    continue
 
         self._source_var = tk.StringVar()
         self._dest_var = tk.StringVar()
@@ -740,6 +1015,8 @@ class KopiaPlusClassicApp(tk.Tk):
         self._last_dest_path: Optional[Path] = None
         self._poll_job_id: Optional[str] = None
         self._mode_cards: Dict[ConflictMode, ClassicModeCard] = {}
+        self._mode_card_order: List[ConflictMode] = []
+        self._mode_cols = 0
 
         self._build_ui()
         self._restore_saved_state()
@@ -750,61 +1027,80 @@ class KopiaPlusClassicApp(tk.Tk):
         self._poll_ui_queue()
 
     def _build_ui(self) -> None:
-        # Górny pasek
+        # Górny pasek w układzie 2-wierszowym (czytelny na wąskich ekranach i przy dużych ikonach)
         top = tk.Frame(
-            self, bg=theme.BG_CARD, highlightbackground=theme.BORDER_DEFAULT, highlightthickness=1
+            self, bg=theme.BG_HEADER, highlightbackground=theme.BORDER_DEFAULT, highlightthickness=1
         )
         top.pack(fill="x", side="top")
 
-        top_in = tk.Frame(top, bg=theme.BG_CARD)
-        top_in.pack(fill="x", padx=18, pady=10)
+        row1 = tk.Frame(top, bg=theme.BG_HEADER)
+        row1.pack(fill="x", padx=16, pady=(8, 3))
 
-        left = tk.Frame(top_in, bg=theme.BG_CARD)
-        left.pack(side="left")
+        brand = tk.Frame(row1, bg=theme.BG_HEADER)
+        brand.pack(side="left", fill="x", expand=True)
         tk.Label(
-            left,
+            brand,
             text=__app_name__,
-            font=(theme.FONT_FAMILY, 16, "bold"),
-            bg=theme.BG_CARD,
+            font=(theme.FONT_FAMILY, 15, "bold"),
+            bg=theme.BG_HEADER,
             fg=theme.PRIMARY,
             anchor="w",
         ).pack(anchor="w")
         tk.Label(
-            left,
+            brand,
             text="Prosta i bezpieczna kopia plików 1:1  •  niczego nie usuwa automatycznie",
             font=(theme.FONT_FAMILY, 9),
-            bg=theme.BG_CARD,
+            bg=theme.BG_HEADER,
             fg=theme.TEXT_SECONDARY,
             anchor="w",
         ).pack(anchor="w")
 
-        right = tk.Frame(top_in, bg=theme.BG_CARD)
-        right.pack(side="right")
+        tk.Button(
+            row1,
+            text="Raporty",
+            font=(theme.FONT_FAMILY, 9, "bold"),
+            bg=theme.INFO_BG,
+            fg=theme.INFO,
+            activebackground="#B8CEE9",
+            activeforeground=theme.INFO,
+            relief="solid",
+            bd=1,
+            padx=10,
+            pady=4,
+            cursor="hand2",
+            command=lambda: open_path_in_os(get_logs_dir()),
+        ).pack(side="right", padx=(8, 0))
+
+        row2 = tk.Frame(top, bg=theme.BG_HEADER)
+        row2.pack(fill="x", padx=16, pady=(2, 8))
 
         tk.Label(
-            right,
+            row2,
             text="Profil:",
             font=(theme.FONT_FAMILY, 9, "bold"),
-            bg=theme.BG_CARD,
+            bg=theme.BG_HEADER,
             fg=theme.TEXT_SECONDARY,
         ).pack(side="left", padx=(0, 5))
 
         self._profile_combo = ttk.Combobox(
-            right,
+            row2,
             textvariable=self._profile_var,
             state="readonly",
             width=24,
             font=(theme.FONT_FAMILY, 9),
+            style="Kopia.TCombobox",
         )
         self._profile_combo.pack(side="left", padx=(0, 6))
         self._profile_combo.bind("<<ComboboxSelected>>", self._on_profile_selected)
 
         self._save_profile_btn = tk.Button(
-            right,
+            row2,
             text="Zapisz profil",
             font=(theme.FONT_FAMILY, 9, "bold"),
             bg=theme.NEUTRAL_BTN,
             fg=theme.NEUTRAL_BTN_TEXT,
+            activebackground=theme.NEUTRAL_BTN_HOVER,
+            activeforeground=theme.NEUTRAL_BTN_TEXT,
             relief="flat",
             padx=9,
             pady=4,
@@ -814,11 +1110,13 @@ class KopiaPlusClassicApp(tk.Tk):
         self._save_profile_btn.pack(side="left", padx=(0, 5))
 
         self._delete_profile_btn = tk.Button(
-            right,
+            row2,
             text="Usuń",
             font=(theme.FONT_FAMILY, 9),
             bg=theme.BG_SUBTLE,
             fg=theme.DANGER,
+            activebackground=theme.DANGER_BG,
+            activeforeground=theme.DANGER,
             relief="solid",
             bd=1,
             padx=8,
@@ -826,27 +1124,19 @@ class KopiaPlusClassicApp(tk.Tk):
             cursor="hand2",
             command=self._on_delete_profile,
         )
-        self._delete_profile_btn.pack(side="left", padx=(0, 6))
+        self._delete_profile_btn.pack(side="left")
 
-        tk.Button(
-            right,
-            text="Raporty",
-            font=(theme.FONT_FAMILY, 9),
-            bg=theme.INFO_BG,
-            fg=theme.INFO,
-            relief="flat",
-            padx=9,
-            pady=4,
-            cursor="hand2",
-            command=lambda: open_path_in_os(get_logs_dir()),
-        ).pack(side="left")
-
-        # Przewijalny kontener główny (wygodny także na mniejszych ekranach 1024x768)
+        # Przewijalny kontener główny
         canvas_wrap = tk.Frame(self, bg=theme.BG_APP)
         canvas_wrap.pack(fill="both", expand=True)
 
         self._canvas = tk.Canvas(canvas_wrap, bg=theme.BG_APP, highlightthickness=0)
-        vsb = ttk.Scrollbar(canvas_wrap, orient="vertical", command=self._canvas.yview)
+        vsb = ttk.Scrollbar(
+            canvas_wrap,
+            orient="vertical",
+            command=self._canvas.yview,
+            style="Kopia.Vertical.TScrollbar",
+        )
         self._canvas.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         self._canvas.pack(side="left", fill="both", expand=True)
@@ -858,25 +1148,29 @@ class KopiaPlusClassicApp(tk.Tk):
             "<Configure>",
             lambda _e: self._canvas.configure(scrollregion=self._canvas.bbox("all")),
         )
-        self._canvas.bind(
-            "<Configure>",
-            lambda e: self._canvas.itemconfigure(self._body_win, width=e.width),
-        )
+        self._canvas.bind("<Configure>", self._on_canvas_resize)
         self._canvas.bind_all("<MouseWheel>", self._on_mousewheel)
 
         pad_frame = tk.Frame(self._body, bg=theme.BG_APP)
-        pad_frame.pack(fill="x", padx=18, pady=14)
+        pad_frame.pack(fill="x", padx=16, pady=12)
 
         self._build_step1(pad_frame)
         self._build_step2(pad_frame)
         self._build_advanced(pad_frame)
         self._build_step3(pad_frame)
 
+    def _on_canvas_resize(self, event: Any) -> None:
+        width = max(320, int(event.width))
+        self._canvas.itemconfigure(self._body_win, width=width)
+        avail = max(280, width - 84)
+        self._folder_status_lbl.configure(wraplength=avail)
+        self._safe_lbl.configure(wraplength=avail)
+        self._relayout_mode_cards(width)
+
     def _on_mousewheel(self, event: Any) -> None:
         try:
             if not self._canvas.winfo_exists():
                 return
-            # Przewijaj główne okno tylko wtedy, gdy kursor znajduje się nad głównym oknem
             widget = getattr(event, "widget", None)
             if widget is not None and widget.winfo_toplevel() is not self:
                 return
@@ -891,10 +1185,10 @@ class KopiaPlusClassicApp(tk.Tk):
         card = tk.Frame(
             parent, bg=theme.BG_CARD, highlightbackground=theme.BORDER_DEFAULT, highlightthickness=1
         )
-        card.pack(fill="x", pady=(0, 12))
+        card.pack(fill="x", pady=(0, 10))
 
         head = tk.Frame(card, bg=theme.BG_CARD)
-        head.pack(fill="x", padx=14, pady=(12, 8))
+        head.pack(fill="x", padx=14, pady=(10, 8))
 
         tk.Label(
             head,
@@ -948,14 +1242,18 @@ class KopiaPlusClassicApp(tk.Tk):
 
         r1 = tk.Frame(c, bg=theme.BG_CARD)
         r1.pack(fill="x", pady=(0, 8))
-        self._source_entry = ttk.Entry(r1, textvariable=self._source_var, font=(theme.FONT_FAMILY, 10))
-        self._source_entry.pack(side="left", fill="x", expand=True, padx=(0, 8), ipady=3)
+        self._source_entry = ttk.Entry(
+            r1, textvariable=self._source_var, font=(theme.FONT_FAMILY, 10), style="Kopia.TEntry"
+        )
+        self._source_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self._browse_src_btn = tk.Button(
             r1,
             text="Wybierz folder...",
             font=(theme.FONT_FAMILY, 9, "bold"),
             bg=theme.PRIMARY,
             fg="#FFFFFF",
+            activebackground=theme.PRIMARY_HOVER,
+            activeforeground="#FFFFFF",
             relief="flat",
             padx=12,
             pady=5,
@@ -975,14 +1273,18 @@ class KopiaPlusClassicApp(tk.Tk):
 
         r2 = tk.Frame(c, bg=theme.BG_CARD)
         r2.pack(fill="x", pady=(0, 6))
-        self._dest_entry = ttk.Entry(r2, textvariable=self._dest_var, font=(theme.FONT_FAMILY, 10))
-        self._dest_entry.pack(side="left", fill="x", expand=True, padx=(0, 8), ipady=3)
+        self._dest_entry = ttk.Entry(
+            r2, textvariable=self._dest_var, font=(theme.FONT_FAMILY, 10), style="Kopia.TEntry"
+        )
+        self._dest_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self._browse_dst_btn = tk.Button(
             r2,
             text="Wybierz folder...",
             font=(theme.FONT_FAMILY, 9, "bold"),
             bg=theme.PRIMARY,
             fg="#FFFFFF",
+            activebackground=theme.PRIMARY_HOVER,
+            activeforeground="#FFFFFF",
             relief="flat",
             padx=12,
             pady=5,
@@ -1001,7 +1303,7 @@ class KopiaPlusClassicApp(tk.Tk):
             justify="left",
             padx=10,
             pady=6,
-            wraplength=820,
+            wraplength=760,
         )
         self._folder_status_lbl.pack(fill="x", pady=(2, 0))
 
@@ -1013,20 +1315,18 @@ class KopiaPlusClassicApp(tk.Tk):
             "Nowe pliki kopiowane są zawsze. Wybierz sposób traktowania plików już obecnych w kopii.",
         )
 
-        grid = tk.Frame(c, bg=theme.BG_CARD)
-        grid.pack(fill="x")
-        grid.grid_columnconfigure(0, weight=1, uniform="m")
-        grid.grid_columnconfigure(1, weight=1, uniform="m")
+        self._mode_grid = tk.Frame(c, bg=theme.BG_CARD)
+        self._mode_grid.pack(fill="x")
 
         specs = [
-            (0, 0, ConflictMode.UPDATE_NEWER, "Aktualizuj tylko nowe i zmienione", ConflictMode.UPDATE_NEWER.short_description_pl, "ZALECANE", theme.SUCCESS_BG, theme.SUCCESS, False),
-            (0, 1, ConflictMode.SKIP_EXISTING, "Tylko nowe pliki (nigdy nie nadpisuj)", ConflictMode.SKIP_EXISTING.short_description_pl, "BEZ NADPISYWANIA", theme.INFO_BG, theme.INFO, False),
-            (1, 0, ConflictMode.ASK_USER, "Pytaj mnie za każdym razem", ConflictMode.ASK_USER.short_description_pl, "PEŁNA KONTROLA", theme.BG_SUBTLE, theme.TEXT_SECONDARY, False),
-            (1, 1, ConflictMode.OVERWRITE_ALL, "Zastąp wszystkie pliki", ConflictMode.OVERWRITE_ALL.short_description_pl, "NADPISUJE", theme.WARNING_BG, theme.WARNING, True),
+            (ConflictMode.UPDATE_NEWER, "Aktualizuj tylko nowe i zmienione", ConflictMode.UPDATE_NEWER.short_description_pl, "ZALECANE", theme.SUCCESS_BG, theme.SUCCESS, False),
+            (ConflictMode.SKIP_EXISTING, "Tylko nowe pliki (nigdy nie nadpisuj)", ConflictMode.SKIP_EXISTING.short_description_pl, "BEZ NADPISYWANIA", theme.INFO_BG, theme.INFO, False),
+            (ConflictMode.ASK_USER, "Pytaj mnie za każdym razem", ConflictMode.ASK_USER.short_description_pl, "PEŁNA KONTROLA", theme.BG_SUBTLE, theme.TEXT_SECONDARY, False),
+            (ConflictMode.OVERWRITE_ALL, "Zastąp wszystkie pliki", ConflictMode.OVERWRITE_ALL.short_description_pl, "NADPISUJE", theme.WARNING_BG, theme.WARNING, True),
         ]
-        for row, col, mode, title, desc, badge, b_bg, b_fg, is_warn in specs:
+        for mode, title, desc, badge, b_bg, b_fg, is_warn in specs:
             card = ClassicModeCard(
-                grid,
+                self._mode_grid,
                 mode=mode,
                 title=title,
                 description=desc,
@@ -1036,22 +1336,56 @@ class KopiaPlusClassicApp(tk.Tk):
                 is_warning_mode=is_warn,
                 on_select=self._select_mode,
             )
-            card.grid(
-                row=row,
-                column=col,
-                sticky="nsew",
-                padx=(0, 5) if col == 0 else (5, 0),
-                pady=(0, 8) if row == 0 else (0, 0),
-            )
             self._mode_cards[mode] = card
+            self._mode_card_order.append(mode)
 
+        self._relayout_mode_cards(820)
         self._select_mode(ConflictMode.UPDATE_NEWER)
+
+    def _relayout_mode_cards(self, total_width: int) -> None:
+        target_cols = 2 if total_width >= 720 else 1
+        card_wrap = (
+            max(200, (total_width - 150) // 2) if target_cols == 2 else max(220, total_width - 120)
+        )
+        for card in self._mode_cards.values():
+            card.set_wraplength(card_wrap)
+
+        if target_cols == self._mode_cols:
+            return
+        self._mode_cols = target_cols
+
+        for card in self._mode_cards.values():
+            card.grid_forget()
+
+        if target_cols == 2:
+            self._mode_grid.grid_columnconfigure(0, weight=1, uniform="m")
+            self._mode_grid.grid_columnconfigure(1, weight=1, uniform="m")
+            for idx, mode in enumerate(self._mode_card_order):
+                r, c = divmod(idx, 2)
+                self._mode_cards[mode].grid(
+                    row=r,
+                    column=c,
+                    sticky="nsew",
+                    padx=(0, 5) if c == 0 else (5, 0),
+                    pady=(0, 8) if r == 0 else (0, 0),
+                )
+        else:
+            self._mode_grid.grid_columnconfigure(0, weight=1, uniform="m")
+            self._mode_grid.grid_columnconfigure(1, weight=0, uniform="")
+            for idx, mode in enumerate(self._mode_card_order):
+                self._mode_cards[mode].grid(
+                    row=idx,
+                    column=0,
+                    sticky="nsew",
+                    padx=0,
+                    pady=(0, 8) if idx < len(self._mode_card_order) - 1 else (0, 0),
+                )
 
     def _build_advanced(self, parent: tk.Misc) -> None:
         wrap = tk.Frame(
             parent, bg=theme.BG_CARD, highlightbackground=theme.BORDER_DEFAULT, highlightthickness=1
         )
-        wrap.pack(fill="x", pady=(0, 12))
+        wrap.pack(fill="x", pady=(0, 10))
 
         self._adv_btn = tk.Button(
             wrap,
@@ -1059,6 +1393,8 @@ class KopiaPlusClassicApp(tk.Tk):
             font=(theme.FONT_FAMILY, 9, "bold"),
             bg=theme.BG_CARD,
             fg=theme.TEXT_SECONDARY,
+            activebackground=theme.BG_SUBTLE,
+            activeforeground=theme.TEXT_PRIMARY,
             relief="flat",
             anchor="w",
             padx=12,
@@ -1070,14 +1406,20 @@ class KopiaPlusClassicApp(tk.Tk):
 
         self._adv_panel = tk.Frame(wrap, bg=theme.BG_CARD)
 
+        chk_common = {
+            "bg": theme.BG_CARD,
+            "fg": theme.TEXT_PRIMARY,
+            "selectcolor": theme.BG_INPUT,
+            "activebackground": theme.BG_CARD,
+            "activeforeground": theme.TEXT_PRIMARY,
+            "font": (theme.FONT_FAMILY, 9),
+        }
+
         self._chk_ignore_sys = tk.Checkbutton(
             self._adv_panel,
             text="Pomijaj pliki tymczasowe i systemowe (zalecane: ~$*, Thumbs.db, desktop.ini)",
             variable=self._ignore_sys_var,
-            bg=theme.BG_CARD,
-            fg=theme.TEXT_PRIMARY,
-            activebackground=theme.BG_CARD,
-            font=(theme.FONT_FAMILY, 9),
+            **chk_common,
         )
         self._chk_ignore_sys.pack(anchor="w", pady=(2, 4))
 
@@ -1085,10 +1427,7 @@ class KopiaPlusClassicApp(tk.Tk):
             self._adv_panel,
             text="Sprawdzaj poprawność zapisu każdego pliku sumą SHA-256 (wolniejsze, maksymalna pewność)",
             variable=self._verify_sha_var,
-            bg=theme.BG_CARD,
-            fg=theme.TEXT_PRIMARY,
-            activebackground=theme.BG_CARD,
-            font=(theme.FONT_FAMILY, 9),
+            **chk_common,
         )
         self._chk_verify_sha.pack(anchor="w", pady=(0, 4))
 
@@ -1096,50 +1435,53 @@ class KopiaPlusClassicApp(tk.Tk):
             self._adv_panel,
             text="W trybie aktualizacji sprawdzaj treść pliku (SHA-256), nawet gdy data i rozmiar są identyczne",
             variable=self._compare_hash_var,
-            bg=theme.BG_CARD,
-            fg=theme.TEXT_PRIMARY,
-            activebackground=theme.BG_CARD,
-            font=(theme.FONT_FAMILY, 9),
+            **chk_common,
         )
         self._chk_compare_hash.pack(anchor="w", pady=(0, 6))
 
-        ex_row = tk.Frame(self._adv_panel, bg=theme.BG_CARD)
-        ex_row.pack(fill="x", pady=(0, 6))
         tk.Label(
-            ex_row,
-            text="Dodatkowe wykluczenia (po przecinku, np. *.bak, temp):",
+            self._adv_panel,
+            text="Dodatkowe wykluczenia (po przecinku, np. *.bak, temp, cache):",
             font=(theme.FONT_FAMILY, 9),
             bg=theme.BG_CARD,
             fg=theme.TEXT_SECONDARY,
-        ).pack(side="left", padx=(0, 8))
-        self._excludes_entry = ttk.Entry(ex_row, textvariable=self._custom_excludes_var)
-        self._excludes_entry.pack(side="left", fill="x", expand=True)
+            anchor="w",
+        ).pack(fill="x", pady=(0, 3))
+        self._excludes_entry = ttk.Entry(
+            self._adv_panel, textvariable=self._custom_excludes_var, style="Kopia.TEntry"
+        )
+        self._excludes_entry.pack(fill="x", pady=(0, 8))
 
-        bot_row = tk.Frame(self._adv_panel, bg=theme.BG_CARD)
-        bot_row.pack(fill="x", pady=(0, 4))
+        tol_row = tk.Frame(self._adv_panel, bg=theme.BG_CARD)
+        tol_row.pack(fill="x", pady=(0, 6))
         tk.Label(
-            bot_row,
+            tol_row,
             text="Tolerancja czasu (s, dla dysków FAT32/exFAT):",
             font=(theme.FONT_FAMILY, 9),
             bg=theme.BG_CARD,
             fg=theme.TEXT_SECONDARY,
         ).pack(side="left", padx=(0, 6))
-        self._tol_entry = ttk.Entry(bot_row, textvariable=self._tolerance_var, width=8)
+        self._tol_entry = ttk.Entry(
+            tol_row, textvariable=self._tolerance_var, width=8, style="Kopia.TEntry"
+        )
         self._tol_entry.pack(side="left")
 
         self._tag_usb_btn = tk.Button(
-            bot_row,
+            self._adv_panel,
             text="Oznacz dysk docelowy (rozpoznawanie USB przy zmianie litery)",
             font=(theme.FONT_FAMILY, 9),
             bg=theme.INFO_BG,
             fg=theme.INFO,
-            relief="flat",
+            activebackground="#B8CEE9",
+            activeforeground=theme.INFO,
+            relief="solid",
+            bd=1,
             padx=10,
             pady=4,
             cursor="hand2",
             command=self._on_tag_usb_drive,
         )
-        self._tag_usb_btn.pack(side="right")
+        self._tag_usb_btn.pack(anchor="w", pady=(2, 4))
 
     def _build_step3(self, parent: tk.Misc) -> None:
         c = self._make_section(
@@ -1149,7 +1491,7 @@ class KopiaPlusClassicApp(tk.Tk):
             "Możesz najpierw uruchomić bezpieczny podgląd (bez kopiowania), albo od razu rozpocząć archiwizację.",
         )
 
-        tk.Label(
+        self._safe_lbl = tk.Label(
             c,
             text=(
                 "Bezpieczeństwo danych: KopiaPlus nigdy nie kasuje plików z folderu docelowego. "
@@ -1162,11 +1504,13 @@ class KopiaPlusClassicApp(tk.Tk):
             justify="left",
             padx=10,
             pady=6,
-            wraplength=820,
-        ).pack(fill="x", pady=(0, 10))
+            wraplength=760,
+        )
+        self._safe_lbl.pack(fill="x", pady=(0, 10))
 
         act = tk.Frame(c, bg=theme.BG_CARD)
-        act.pack(fill="x", pady=(0, 10))
+        act.pack(fill="x", pady=(0, 8))
+        act.grid_columnconfigure((0, 1), weight=1, uniform="act")
 
         self._preview_btn = tk.Button(
             act,
@@ -1174,14 +1518,16 @@ class KopiaPlusClassicApp(tk.Tk):
             font=(theme.FONT_FAMILY, 10, "bold"),
             bg=theme.INFO_BG,
             fg=theme.INFO,
+            activebackground="#B8CEE9",
+            activeforeground=theme.INFO,
             relief="solid",
             bd=1,
-            padx=14,
+            padx=10,
             pady=8,
             cursor="hand2",
             command=self._on_preview_click,
         )
-        self._preview_btn.pack(side="left", padx=(0, 8))
+        self._preview_btn.grid(row=0, column=0, sticky="ew", padx=(0, 5))
 
         self._start_btn = tk.Button(
             act,
@@ -1189,37 +1535,46 @@ class KopiaPlusClassicApp(tk.Tk):
             font=(theme.FONT_FAMILY, 10, "bold"),
             bg=theme.SUCCESS_BTN,
             fg="#FFFFFF",
+            activebackground=theme.SUCCESS_BTN_HOVER,
+            activeforeground="#FFFFFF",
             relief="flat",
-            padx=18,
+            padx=12,
             pady=9,
             cursor="hand2",
             command=self._on_start_click,
         )
-        self._start_btn.pack(side="left")
+        self._start_btn.grid(row=0, column=1, sticky="ew", padx=(5, 0))
 
-        self._cancel_btn = tk.Button(
-            act,
-            text="Przerwij",
-            font=(theme.FONT_FAMILY, 10, "bold"),
-            bg=theme.DANGER_BTN,
-            fg="#FFFFFF",
-            relief="flat",
-            padx=14,
-            pady=8,
-            cursor="hand2",
-            command=self._on_cancel_click,
-        )
+        self._run_controls_row = tk.Frame(c, bg=theme.BG_CARD)
+        self._run_controls_row.grid_columnconfigure((0, 1), weight=1, uniform="ctrl")
+
         self._pause_btn = tk.Button(
-            act,
+            self._run_controls_row,
             text="Wstrzymaj",
             font=(theme.FONT_FAMILY, 10, "bold"),
             bg=theme.NEUTRAL_BTN,
             fg=theme.NEUTRAL_BTN_TEXT,
+            activebackground=theme.NEUTRAL_BTN_HOVER,
+            activeforeground=theme.NEUTRAL_BTN_TEXT,
             relief="flat",
-            padx=14,
-            pady=8,
+            padx=12,
+            pady=7,
             cursor="hand2",
             command=self._on_pause_toggle,
+        )
+        self._cancel_btn = tk.Button(
+            self._run_controls_row,
+            text="Przerwij",
+            font=(theme.FONT_FAMILY, 10, "bold"),
+            bg=theme.DANGER_BTN,
+            fg="#FFFFFF",
+            activebackground=theme.DANGER_BTN_HOVER,
+            activeforeground="#FFFFFF",
+            relief="flat",
+            padx=12,
+            pady=7,
+            cursor="hand2",
+            command=self._on_cancel_click,
         )
 
         # Panel postępu
@@ -1250,7 +1605,9 @@ class KopiaPlusClassicApp(tk.Tk):
         )
         self._percent_lbl.pack(side="right")
 
-        self._progress_bar = ttk.Progressbar(pbox, mode="determinate", maximum=100.0)
+        self._progress_bar = ttk.Progressbar(
+            pbox, mode="determinate", maximum=100.0, style="Kopia.Horizontal.TProgressbar"
+        )
         self._progress_bar.pack(fill="x", padx=12, pady=(2, 6))
 
         self._metrics_lbl = tk.Label(
@@ -1273,42 +1630,45 @@ class KopiaPlusClassicApp(tk.Tk):
         )
         self._current_file_lbl.pack(fill="x", padx=12, pady=(0, 6))
 
-        bp = tk.Frame(pbox, bg=theme.BG_SUBTLE)
-        bp.pack(fill="x", padx=12, pady=(0, 10))
-
         self._counters_lbl = tk.Label(
-            bp,
+            pbox,
             text="Nowe: 0   |   Zastąpione: 0   |   Pominięte: 0   |   Błędy: 0",
             font=(theme.FONT_FAMILY, 9, "bold"),
             bg=theme.BG_SUBTLE,
             fg=theme.TEXT_PRIMARY,
             anchor="w",
         )
-        self._counters_lbl.pack(side="left")
+        self._counters_lbl.pack(fill="x", padx=12, pady=(0, 8))
 
-        self._open_dest_btn = tk.Button(
-            bp,
-            text="Otwórz folder docelowy",
-            font=(theme.FONT_FAMILY, 9),
-            bg=theme.NEUTRAL_BTN,
-            fg=theme.NEUTRAL_BTN_TEXT,
-            relief="flat",
-            padx=10,
-            pady=3,
-            cursor="hand2",
-            command=self._on_open_dest,
-        )
+        self._post_btns_row = tk.Frame(pbox, bg=theme.BG_SUBTLE)
         self._open_report_btn = tk.Button(
-            bp,
+            self._post_btns_row,
             text="Otwórz raport",
             font=(theme.FONT_FAMILY, 9, "bold"),
             bg=theme.INFO_BG,
             fg=theme.INFO,
-            relief="flat",
+            activebackground="#B8CEE9",
+            activeforeground=theme.INFO,
+            relief="solid",
+            bd=1,
             padx=10,
-            pady=3,
+            pady=4,
             cursor="hand2",
             command=self._on_open_report,
+        )
+        self._open_dest_btn = tk.Button(
+            self._post_btns_row,
+            text="Otwórz folder docelowy",
+            font=(theme.FONT_FAMILY, 9),
+            bg=theme.NEUTRAL_BTN,
+            fg=theme.NEUTRAL_BTN_TEXT,
+            activebackground=theme.NEUTRAL_BTN_HOVER,
+            activeforeground=theme.NEUTRAL_BTN_TEXT,
+            relief="flat",
+            padx=10,
+            pady=4,
+            cursor="hand2",
+            command=self._on_open_dest,
         )
 
     # ------------------------------------------------------------------
@@ -1510,14 +1870,13 @@ class KopiaPlusClassicApp(tk.Tk):
                 parent=self,
             )
             return
-        name = simpledialog.askstring(
-            "Zapisz profil",
-            "Podaj czytelną nazwę dla tego profilu (np. „Dokumenty -> Dysk USB”):",
-            parent=self,
-        )
-        if not name or not name.strip():
+        current = self._profile_var.get()
+        initial = "" if current == NO_PROFILE_LABEL else current
+        dlg = ClassicProfileNameDialog(self, initial_value=initial)
+        self.wait_window(dlg)
+        if not dlg.value:
             return
-        clean = name.strip()
+        clean = dlg.value
         prof = BackupProfile(
             name=clean,
             source_dir=src,
@@ -1609,17 +1968,18 @@ class KopiaPlusClassicApp(tk.Tk):
         if busy:
             self._preview_btn.configure(state="disabled")
             self._start_btn.configure(state="disabled")
-            self._open_report_btn.pack_forget()
-            self._open_dest_btn.pack_forget()
-            self._cancel_btn.pack(side="right")
+            self._post_btns_row.pack_forget()
+            self._pause_btn.grid_forget()
+            self._cancel_btn.grid_forget()
+            self._run_controls_row.pack(fill="x", pady=(0, 8))
             if allow_pause:
                 self._pause_btn.configure(text="Wstrzymaj")
-                self._pause_btn.pack(side="right", padx=(0, 6))
+                self._pause_btn.grid(row=0, column=0, sticky="ew", padx=(0, 5))
+                self._cancel_btn.grid(row=0, column=1, sticky="ew", padx=(5, 0))
             else:
-                self._pause_btn.pack_forget()
+                self._cancel_btn.grid(row=0, column=0, columnspan=2, sticky="ew")
         else:
-            self._cancel_btn.pack_forget()
-            self._pause_btn.pack_forget()
+            self._run_controls_row.pack_forget()
             self._is_paused = False
             self._pause_event.set()
             self._refresh_validation()
@@ -1802,7 +2162,7 @@ class KopiaPlusClassicApp(tk.Tk):
                 text=f"Skanowanie folderów... znaleziono plików: {cnt}", fg=theme.PRIMARY
             )
             if rel:
-                self._current_file_lbl.configure(text=f"Sprawdzanie: {truncate_middle(rel, 76)}")
+                self._current_file_lbl.configure(text=f"Sprawdzanie: {truncate_middle(rel, 64)}")
 
         elif ev == "scan_done":
             summary, cancelled = payload
@@ -1862,7 +2222,7 @@ class KopiaPlusClassicApp(tk.Tk):
             )
             if prog.current_file:
                 self._current_file_lbl.configure(
-                    text=f"Bieżący plik: {truncate_middle(prog.current_file, 76)}"
+                    text=f"Bieżący plik: {truncate_middle(prog.current_file, 64)}"
                 )
             parts = [f"Nowe: {prog.copied_new}", f"Zastąpione: {prog.overwritten}"]
             if prog.kept_both > 0:
@@ -1907,14 +2267,21 @@ class KopiaPlusClassicApp(tk.Tk):
                     f"({format_bytes(result.bytes_copied)})   •   Pominięte: {result.skipped}"
                 )
             )
+            has_post = False
+            self._open_report_btn.pack_forget()
+            self._open_dest_btn.pack_forget()
             if result.log_path:
                 self._current_file_lbl.configure(
-                    text=f"Raport: {truncate_middle(str(result.log_path), 74)}"
+                    text=f"Raport: {truncate_middle(str(result.log_path), 64)}"
                 )
                 if result.log_path.exists():
-                    self._open_report_btn.pack(side="right", padx=(6, 0))
+                    self._open_report_btn.pack(side="left", padx=(0, 8))
+                    has_post = True
             if result.dest_dir.exists():
-                self._open_dest_btn.pack(side="right")
+                self._open_dest_btn.pack(side="left")
+                has_post = True
+            if has_post:
+                self._post_btns_row.pack(fill="x", padx=12, pady=(0, 10))
 
             summary_lines = [
                 f"Nowe skopiowane pliki: {result.copied_new}",

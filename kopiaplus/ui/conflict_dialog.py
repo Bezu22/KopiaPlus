@@ -4,14 +4,27 @@ from __future__ import annotations
 
 import tkinter as tk
 from tkinter import messagebox
-from typing import Optional, Tuple
+from typing import Tuple
 
 import customtkinter as ctk
 
 from kopiaplus.compat import apply_window_icon
 from kopiaplus.models import ConflictPromptInfo, ConflictResolution, UserDecision
 from kopiaplus.ui import theme
-from kopiaplus.utils import format_bytes, format_timestamp, generate_keep_both_path, truncate_middle
+from kopiaplus.utils import (
+    format_bytes,
+    format_timestamp,
+    generate_keep_both_path,
+    truncate_middle,
+)
+
+
+def _ctk_dpi_scale(window: tk.Misc) -> float:
+    try:
+        scale = float(ctk.ScalingTracker.get_window_dpi_scaling(window))
+        return scale if scale > 0.5 else 1.0
+    except Exception:
+        return 1.0
 
 
 class ConflictDialog(ctk.CTkToplevel):
@@ -27,7 +40,7 @@ class ConflictDialog(ctk.CTkToplevel):
 
         self.title("KopiaPlus — Plik już istnieje")
         self.configure(fg_color=theme.BG_APP)
-        self.resizable(False, False)
+        self.resizable(True, True)
         self.transient(master)
         self.grab_set()
         self.protocol("WM_DELETE_WINDOW", self._on_window_close)
@@ -35,23 +48,21 @@ class ConflictDialog(ctk.CTkToplevel):
 
         self._apply_all_var = tk.BooleanVar(value=False)
         self._build_ui()
-        self._center_on_parent(master)
+        self._fit_and_center(master)
 
-    def _center_on_parent(self, master: tk.Misc) -> None:
+    def _fit_and_center(self, master: tk.Misc) -> None:
         self.update_idletasks()
-        w = max(620, self.winfo_reqwidth())
-        h = self.winfo_reqheight()
-        try:
-            px = master.winfo_rootx()
-            py = master.winfo_rooty()
-            pw = master.winfo_width()
-            ph = master.winfo_height()
-            x = px + (pw - w) // 2
-            y = py + (ph - h) // 2
-        except tk.TclError:
-            x = 200
-            y = 150
-        self.geometry(f"{w}x{h}+{max(20, x)}+{max(20, y)}")
+        scale = _ctk_dpi_scale(self)
+        eff_w = max(500, int(self.winfo_screenwidth() / scale))
+        eff_h = max(400, int(self.winfo_screenheight() / scale))
+
+        w = min(640, eff_w - 40)
+        h = min(510, eff_h - 70)
+        self.minsize(min(480, w), min(380, h))
+
+        x = max(12, (eff_w - w) // 2)
+        y = max(12, (eff_h - h) // 2)
+        self.geometry(f"{w}x{h}+{x}+{y}")
 
     def _comparison_badge(self) -> Tuple[str, str, str]:
         """Zwraca (tekst, tło, kolor tekstu) porównujący oba pliki."""
@@ -64,28 +75,46 @@ class ConflictDialog(ctk.CTkToplevel):
             return f"Plik ze źródła jest NOWSZY{extra}", theme.INFO_BG, theme.INFO
         if diff_time < -tol:
             extra = " (ten sam rozmiar)" if size_same else " (inny rozmiar)"
-            return f"UWAGA: Plik w kopii jest NOWSZY niż źródło{extra}", theme.WARNING_BG, theme.WARNING
+            return (
+                f"UWAGA: Plik w kopii jest NOWSZY niż źródło{extra}",
+                theme.WARNING_BG,
+                theme.WARNING,
+            )
         if not size_same:
             return "Pliki mają tę samą datę, ale RÓŻNY rozmiar", theme.WARNING_BG, theme.WARNING
-        return "Pliki wyglądają na identyczne (taka sama data i rozmiar)", theme.SUCCESS_BG, theme.SUCCESS
+        return (
+            "Pliki wyglądają na identyczne (taka sama data i rozmiar)",
+            theme.SUCCESS_BG,
+            theme.SUCCESS,
+        )
 
     def _build_ui(self) -> None:
-        container = ctk.CTkFrame(self, fg_color="transparent")
-        container.pack(fill="both", expand=True, padx=22, pady=20)
+        scroll = ctk.CTkScrollableFrame(
+            self,
+            fg_color=theme.BG_APP,
+            scrollbar_button_color=theme.SCROLLBAR_BG,
+            scrollbar_button_hover_color=theme.SCROLLBAR_HOVER,
+            corner_radius=0,
+        )
+        scroll.pack(fill="both", expand=True)
 
-        # Nagłówek
+        container = ctk.CTkFrame(scroll, fg_color="transparent")
+        container.pack(fill="both", expand=True, padx=18, pady=14)
+
         ctk.CTkLabel(
             container,
             text="Taki plik już istnieje w folderze docelowym",
-            font=(theme.FONT_FAMILY, 18, "bold"),
+            font=(theme.FONT_FAMILY, 17, "bold"),
             text_color=theme.TEXT_PRIMARY,
             anchor="w",
+            wraplength=540,
+            justify="left",
         ).pack(fill="x")
 
         file_name = self.info.relative_path.name
         parent_str = str(self.info.relative_path.parent)
         location_line = (
-            f"Folder: {truncate_middle(parent_str, 58)}"
+            f"Folder: {truncate_middle(parent_str, 54)}"
             if parent_str and parent_str != "."
             else "Główny folder kopii"
         )
@@ -97,15 +126,15 @@ class ConflictDialog(ctk.CTkToplevel):
             border_width=1,
             border_color=theme.BORDER_DEFAULT,
         )
-        file_box.pack(fill="x", pady=(12, 10))
+        file_box.pack(fill="x", pady=(10, 8))
 
         ctk.CTkLabel(
             file_box,
-            text=truncate_middle(file_name, 56),
-            font=(theme.FONT_FAMILY, 15, "bold"),
+            text=truncate_middle(file_name, 52),
+            font=(theme.FONT_FAMILY, 14, "bold"),
             text_color=theme.TEXT_PRIMARY,
             anchor="w",
-        ).pack(fill="x", padx=14, pady=(10, 2))
+        ).pack(fill="x", padx=12, pady=(8, 2))
 
         ctk.CTkLabel(
             file_box,
@@ -113,23 +142,23 @@ class ConflictDialog(ctk.CTkToplevel):
             font=(theme.FONT_FAMILY, 12),
             text_color=theme.TEXT_SECONDARY,
             anchor="w",
-        ).pack(fill="x", padx=14, pady=(0, 10))
+        ).pack(fill="x", padx=12, pady=(0, 8))
 
-        # Baner porównania
         badge_text, badge_bg, badge_fg = self._comparison_badge()
         badge = ctk.CTkFrame(container, fg_color=badge_bg, corner_radius=8)
-        badge.pack(fill="x", pady=(0, 12))
+        badge.pack(fill="x", pady=(0, 10))
         ctk.CTkLabel(
             badge,
             text=badge_text,
-            font=(theme.FONT_FAMILY, 13, "bold"),
+            font=(theme.FONT_FAMILY, 12, "bold"),
             text_color=badge_fg,
             anchor="w",
-        ).pack(fill="x", padx=12, pady=8)
+            wraplength=520,
+            justify="left",
+        ).pack(fill="x", padx=12, pady=7)
 
-        # Porównanie obok siebie: Źródło vs Kopia
         cols = ctk.CTkFrame(container, fg_color="transparent")
-        cols.pack(fill="x", pady=(0, 14))
+        cols.pack(fill="x", pady=(0, 12))
         cols.grid_columnconfigure(0, weight=1, uniform="col")
         cols.grid_columnconfigure(1, weight=1, uniform="col")
 
@@ -140,7 +169,7 @@ class ConflictDialog(ctk.CTkToplevel):
             size_text=format_bytes(self.info.source_size),
             date_text=format_timestamp(self.info.source_mtime),
             accent=theme.PRIMARY,
-            padx=(0, 6),
+            padx=(0, 5),
         )
         self._make_file_card(
             cols,
@@ -148,46 +177,45 @@ class ConflictDialog(ctk.CTkToplevel):
             title="Plik już obecny w kopii",
             size_text=format_bytes(self.info.dest_size),
             date_text=format_timestamp(self.info.dest_mtime),
-            accent=theme.TEXT_MUTED,
-            padx=(6, 0),
+            accent=theme.TEXT_SECONDARY,
+            padx=(5, 0),
         )
 
-        # Podgląd nazwy dla opcji "Zachowaj oba"
         keep_both_name = generate_keep_both_path(self.info.dest_path).name
 
-        # Checkbox "Zastosuj dla wszystkich"
         ctk.CTkCheckBox(
             container,
             text="Zastosuj ten wybór dla wszystkich kolejnych powtarzających się plików",
             variable=self._apply_all_var,
-            font=(theme.FONT_FAMILY, 13),
+            font=(theme.FONT_FAMILY, 12),
             text_color=theme.TEXT_PRIMARY,
             fg_color=theme.PRIMARY,
             hover_color=theme.PRIMARY_HOVER,
-        ).pack(anchor="w", pady=(0, 14))
+            border_color=theme.BORDER_DEFAULT,
+            checkmark_color="#FFFFFF",
+        ).pack(anchor="w", pady=(0, 12))
 
-        # Przyciski decyzji
         btn_row = ctk.CTkFrame(container, fg_color="transparent")
-        btn_row.pack(fill="x", pady=(0, 8))
+        btn_row.pack(fill="x", pady=(0, 6))
         btn_row.grid_columnconfigure((0, 1, 2), weight=1, uniform="btns")
 
         ctk.CTkButton(
             btn_row,
-            text="Pomiń\n(zostaw plik w kopii)",
-            height=52,
-            font=(theme.FONT_FAMILY, 13, "bold"),
+            text="Pomiń\n(zostaw w kopii)",
+            height=50,
+            font=(theme.FONT_FAMILY, 12, "bold"),
             fg_color=theme.NEUTRAL_BTN,
             hover_color=theme.NEUTRAL_BTN_HOVER,
             text_color=theme.NEUTRAL_BTN_TEXT,
             corner_radius=10,
             command=lambda: self._choose(UserDecision.SKIP),
-        ).grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 5))
 
         ctk.CTkButton(
             btn_row,
             text="Zastąp\n(nadpisz nowym)",
-            height=52,
-            font=(theme.FONT_FAMILY, 13, "bold"),
+            height=50,
+            font=(theme.FONT_FAMILY, 12, "bold"),
             fg_color=theme.PRIMARY,
             hover_color=theme.PRIMARY_HOVER,
             text_color="#FFFFFF",
@@ -197,35 +225,36 @@ class ConflictDialog(ctk.CTkToplevel):
 
         ctk.CTkButton(
             btn_row,
-            text="Zachowaj oba\n(zapisz jako kopię)",
-            height=52,
-            font=(theme.FONT_FAMILY, 13, "bold"),
+            text="Zachowaj oba\n(zapisz kopię)",
+            height=50,
+            font=(theme.FONT_FAMILY, 12, "bold"),
             fg_color=theme.SUCCESS_BTN,
             hover_color=theme.SUCCESS_BTN_HOVER,
             text_color="#FFFFFF",
             corner_radius=10,
             command=lambda: self._choose(UserDecision.KEEP_BOTH),
-        ).grid(row=0, column=2, sticky="ew", padx=(6, 0))
+        ).grid(row=0, column=2, sticky="ew", padx=(5, 0))
 
         ctk.CTkLabel(
             container,
-            text=f"Opcja „Zachowaj oba” zapisze nowy plik pod nazwą: {truncate_middle(keep_both_name, 52)}",
+            text=f"„Zachowaj oba” zapisze nowy plik jako: {truncate_middle(keep_both_name, 48)}",
             font=(theme.FONT_FAMILY, 11),
             text_color=theme.TEXT_MUTED,
             anchor="w",
-        ).pack(fill="x", pady=(2, 10))
+            wraplength=540,
+            justify="left",
+        ).pack(fill="x", pady=(2, 8))
 
-        # Przerwanie całej operacji
         footer = ctk.CTkFrame(container, fg_color="transparent")
         footer.pack(fill="x")
         ctk.CTkButton(
             footer,
             text="Przerwij całe kopiowanie",
             height=32,
-            width=190,
+            width=185,
             font=(theme.FONT_FAMILY, 12),
             fg_color=theme.DANGER_BG,
-            hover_color="#FEE2E2",
+            hover_color="#DCB8B8",
             text_color=theme.DANGER,
             border_width=1,
             border_color=theme.DANGER_BORDER,
@@ -255,10 +284,10 @@ class ConflictDialog(ctk.CTkToplevel):
         ctk.CTkLabel(
             card,
             text=title,
-            font=(theme.FONT_FAMILY, 13, "bold"),
+            font=(theme.FONT_FAMILY, 12, "bold"),
             text_color=accent,
             anchor="w",
-        ).pack(fill="x", padx=12, pady=(10, 6))
+        ).pack(fill="x", padx=10, pady=(8, 4))
 
         ctk.CTkLabel(
             card,
@@ -266,15 +295,15 @@ class ConflictDialog(ctk.CTkToplevel):
             font=(theme.FONT_FAMILY, 12),
             text_color=theme.TEXT_PRIMARY,
             anchor="w",
-        ).pack(fill="x", padx=12, pady=2)
+        ).pack(fill="x", padx=10, pady=2)
 
         ctk.CTkLabel(
             card,
-            text=f"Zmodyfikowano:  {date_text}",
-            font=(theme.FONT_FAMILY, 12),
+            text=f"Data:  {date_text}",
+            font=(theme.FONT_FAMILY, 11),
             text_color=theme.TEXT_SECONDARY,
             anchor="w",
-        ).pack(fill="x", padx=12, pady=(2, 10))
+        ).pack(fill="x", padx=10, pady=(2, 8))
 
     def _choose(self, decision: UserDecision) -> None:
         self._decided = True

@@ -225,6 +225,43 @@ class PreviewDialog(ctk.CTkToplevel):
         )
         self._limit_label.pack(fill="x", pady=(0, 4))
 
+        # Przyciski dolne przypięte ZAWSZE u dołu okna (widoczne także przy wysokim DPI)
+        footer = ctk.CTkFrame(root, fg_color="transparent")
+        footer.pack(side="bottom", fill="x", pady=(10, 0))
+
+        ctk.CTkButton(
+            footer,
+            text="Zamknij podgląd",
+            height=38,
+            width=145,
+            font=(theme.FONT_FAMILY, 12),
+            fg_color=theme.NEUTRAL_BTN,
+            hover_color=theme.NEUTRAL_BTN_HOVER,
+            text_color=theme.NEUTRAL_BTN_TEXT,
+            corner_radius=10,
+            command=self._close,
+        ).pack(side="left")
+
+        can_copy = self.summary.planned_transfer_count > 0
+        start_text = (
+            f"Rozpocznij kopiowanie ({self.summary.planned_transfer_count})"
+            if can_copy
+            else "Wszystkie pliki są już aktualne"
+        )
+        ctk.CTkButton(
+            footer,
+            text=start_text,
+            height=38,
+            width=250,
+            font=(theme.FONT_FAMILY, 12, "bold"),
+            fg_color=theme.SUCCESS_BTN if can_copy else theme.NEUTRAL_BTN,
+            hover_color=theme.SUCCESS_BTN_HOVER if can_copy else theme.NEUTRAL_BTN,
+            text_color="#FFFFFF" if can_copy else theme.TEXT_MUTED,
+            corner_radius=10,
+            state="normal" if can_copy else "disabled",
+            command=self._confirm_start,
+        ).pack(side="right")
+
         # Tabela plików (ttk.Treeview w spójnym szarym stylu niezależnym od Windows)
         table_card = ctk.CTkFrame(
             root,
@@ -233,7 +270,7 @@ class PreviewDialog(ctk.CTkToplevel):
             border_width=1,
             border_color=theme.BORDER_DEFAULT,
         )
-        table_card.pack(fill="both", expand=True, pady=(0, 10))
+        table_card.pack(fill="both", expand=True)
 
         style = ttk.Style()
         try:
@@ -296,43 +333,6 @@ class PreviewDialog(ctk.CTkToplevel):
 
         self.tree.pack(side="left", fill="both", expand=True, padx=(6, 0), pady=6)
         v_scroll.pack(side="right", fill="y", padx=(0, 4), pady=6)
-
-        # Przyciski dolne
-        footer = ctk.CTkFrame(root, fg_color="transparent")
-        footer.pack(fill="x")
-
-        ctk.CTkButton(
-            footer,
-            text="Zamknij podgląd",
-            height=38,
-            width=145,
-            font=(theme.FONT_FAMILY, 12),
-            fg_color=theme.NEUTRAL_BTN,
-            hover_color=theme.NEUTRAL_BTN_HOVER,
-            text_color=theme.NEUTRAL_BTN_TEXT,
-            corner_radius=10,
-            command=self._close,
-        ).pack(side="left")
-
-        can_copy = self.summary.planned_transfer_count > 0
-        start_text = (
-            f"Rozpocznij kopiowanie ({self.summary.planned_transfer_count})"
-            if can_copy
-            else "Wszystkie pliki są już aktualne"
-        )
-        ctk.CTkButton(
-            footer,
-            text=start_text,
-            height=38,
-            width=250,
-            font=(theme.FONT_FAMILY, 12, "bold"),
-            fg_color=theme.SUCCESS_BTN if can_copy else theme.NEUTRAL_BTN,
-            hover_color=theme.SUCCESS_BTN_HOVER if can_copy else theme.NEUTRAL_BTN,
-            text_color="#FFFFFF" if can_copy else theme.TEXT_MUTED,
-            corner_radius=10,
-            state="normal" if can_copy else "disabled",
-            command=self._confirm_start,
-        ).pack(side="right")
 
         self._refresh_filter_styles()
 

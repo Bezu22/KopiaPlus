@@ -54,6 +54,10 @@ set "DOC_DATA="
 if exist "INSTRUKCJA.md" (
     set "DOC_DATA=--add-data INSTRUKCJA.md;."
 )
+set "PDF_DATA="
+if exist "INSTRUKCJA_KopiaPlus.pdf" (
+    set "PDF_DATA=--add-data INSTRUKCJA_KopiaPlus.pdf;."
+)
 
 echo.
 echo Budowanie dist\KopiaPlus\KopiaPlus.exe ^(--onedir^)...
@@ -62,6 +66,7 @@ echo Budowanie dist\KopiaPlus\KopiaPlus.exe ^(--onedir^)...
     %ICON_ARG% ^
     %ICON_DATA% ^
     %DOC_DATA% ^
+    %PDF_DATA% ^
     --collect-all customtkinter ^
     --hidden-import kopiaplus.ui.app ^
     --hidden-import kopiaplus.ui.app_tk ^

@@ -716,38 +716,9 @@ class ClassicPreviewDialog(tk.Toplevel):
         )
         self._limit_lbl.pack(fill="x", pady=(0, 4))
 
-        t_frame = tk.Frame(
-            root, bg=theme.BG_CARD, highlightbackground=theme.BORDER_DEFAULT, highlightthickness=1
-        )
-        t_frame.pack(fill="both", expand=True, pady=(0, 8))
-
-        self.tree = ttk.Treeview(
-            t_frame,
-            columns=("path", "size", "action", "reason"),
-            show="headings",
-            style="Kopia.Treeview",
-        )
-        self.tree.heading("path", text="Plik", anchor="w")
-        self.tree.heading("size", text="Rozmiar", anchor="e")
-        self.tree.heading("action", text="Co zrobi program", anchor="w")
-        self.tree.heading("reason", text="Szczegóły", anchor="w")
-        self.tree.column("path", width=260, minwidth=130, anchor="w")
-        self.tree.column("size", width=85, minwidth=70, anchor="e", stretch=False)
-        self.tree.column("action", width=130, minwidth=100, anchor="w", stretch=False)
-        self.tree.column("reason", width=180, minwidth=110, anchor="w")
-
-        vsb = ttk.Scrollbar(
-            t_frame,
-            orient="vertical",
-            command=self.tree.yview,
-            style="Kopia.Vertical.TScrollbar",
-        )
-        self.tree.configure(yscrollcommand=vsb.set)
-        self.tree.pack(side="left", fill="both", expand=True, padx=(4, 0), pady=4)
-        vsb.pack(side="right", fill="y", pady=4)
-
+        # Przyciski dolne przypięte ZAWSZE u dołu okna (widoczne także przy wysokim DPI)
         footer = tk.Frame(root, bg=theme.BG_APP)
-        footer.pack(fill="x")
+        footer.pack(side="bottom", fill="x", pady=(8, 0))
         tk.Button(
             footer,
             text="Zamknij podgląd",
@@ -783,6 +754,36 @@ class ClassicPreviewDialog(tk.Toplevel):
             cursor="hand2" if can_copy else "arrow",
             command=self._confirm_start,
         ).pack(side="right")
+
+        t_frame = tk.Frame(
+            root, bg=theme.BG_CARD, highlightbackground=theme.BORDER_DEFAULT, highlightthickness=1
+        )
+        t_frame.pack(fill="both", expand=True)
+
+        self.tree = ttk.Treeview(
+            t_frame,
+            columns=("path", "size", "action", "reason"),
+            show="headings",
+            style="Kopia.Treeview",
+        )
+        self.tree.heading("path", text="Plik", anchor="w")
+        self.tree.heading("size", text="Rozmiar", anchor="e")
+        self.tree.heading("action", text="Co zrobi program", anchor="w")
+        self.tree.heading("reason", text="Szczegóły", anchor="w")
+        self.tree.column("path", width=260, minwidth=130, anchor="w")
+        self.tree.column("size", width=85, minwidth=70, anchor="e", stretch=False)
+        self.tree.column("action", width=130, minwidth=100, anchor="w", stretch=False)
+        self.tree.column("reason", width=180, minwidth=110, anchor="w")
+
+        vsb = ttk.Scrollbar(
+            t_frame,
+            orient="vertical",
+            command=self.tree.yview,
+            style="Kopia.Vertical.TScrollbar",
+        )
+        self.tree.configure(yscrollcommand=vsb.set)
+        self.tree.pack(side="left", fill="both", expand=True, padx=(4, 0), pady=4)
+        vsb.pack(side="right", fill="y", pady=4)
 
         self._refresh_filter_styles()
 

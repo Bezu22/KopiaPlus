@@ -1,0 +1,1659 @@
+"""Główne okno aplikacji KopiaPlus — zaprojektowane z myślą o maksymalnej czytelności."""
+
+from __future__ import annotations
+
+import os
+import queue
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox
+from typing import Any, Dict, List, Optional, Tuple
+
+import customtkinter as ctk
+
+from kopiaplus import __app_name__, __version__
+from kopiaplus.compat import apply_window_icon
+from kopiaplus.config import (
+    ConfigManager,
+    create_drive_marker,
+    find_destination_by_marker,
+)
+from kopiaplus.copier import execute_backup
+from kopiaplus.logger import get_logs_dir, write_session_report
+from kopiaplus.models import (
+    BackupProfile,
+    ConflictMode,
+    ConflictPromptInfo,
+    ConflictResolution,
+    CopyProgress,
+    CopyResult,
+    ScanSummary,
+    UserDecision,
+)
+from kopiaplus.scanner import scan_folders
+from kopiaplus.ui import theme
+from kopiaplus.ui.conflict_dialog import ask_conflict_resolution
+from kopiaplus.ui.preview_dialog import PreviewDialog
+from kopiaplus.utils import (
+    format_bytes,
+    format_duration,
+    format_speed,
+    get_free_space_bytes,
+    parse_custom_excludes,
+    truncate_middle,
+    validate_folder_pair,
+)
+
+NO_PROFILE_LABEL = "— Wybierz zapisany profil —"
+
+
+def open_path_in_os(path: Path) -> None:
+    """Otwiera plik lub folder w domyślnym programie systemu operacyjnego."""
+    try:
+        if os.name == "nt":
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)])
+    except OSError as exc:
+        messagebox.showerror("Nie można otworzyć", f"Nie udało się otworzyć:\n{path}\n\n{exc}")
+
+
+class ModeOptionCard(ctk.CTkFrame):
+    """Duża, klikalna karta wyboru trybu traktowania plików."""
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        mode: ConflictMode,
+        title: str,
+        description: str,
+        badge_text: Optional[str] = None,
+        badge_bg: str = theme.SUCCESS_BG,
+        badge_fg: str = theme.SUCCESS,
+        is_warning_mode: bool = False,
+        on_select: Any = None,
+    ) -> None:
+        super().__init__(
+            master,
+            fg_color=theme.BG_CARD,
+            corner_radius=12,
+            border_width=2,
+            border_color=theme.BORDER_DEFAULT,
+            cursor="hand2",
+        )
+        self.mode = mode
+        self._is_warning_mode = is_warning_mode
+        self._on_select = on_select
+        self._disabled = False
+        self._selected = False
+
+        header = ctk.CTkFrame(self, fg_color="transparent")
+        header.pack(fill="x", padx=14, pady=(12, 4))
+
+        self._indicator = ctk.CTkLabel(
+            header,
+            text="○",
+            font=(theme.FONT_FAMILY, 16, "bold"),
+            text_color=theme.TEXT_MUTED,
+            width=22,
+        )
+        self._indicator.pack(side="left", padx=(0, 6))
+
+        self._title_lbl = ctk.CTkLabel(
+            header,
+            text=title,
+            font=(theme.FONT_FAMILY, 13, "bold"),
+            text_color=theme.TEXT_PRIMARY,
+            anchor="w",
+        )
+        self._title_lbl.pack(side="left", fill="x", expand=True)
+
+        self._badge_lbl: Optional[ctk.CTkLabel] = None
+        if badge_text:
+            self._badge_lbl = ctk.CTkLabel(
+                header,
+                text=f" {badge_text} ",
+                font=(theme.FONT_FAMILY, 10, "bold"),
+                text_color=badge_fg,
+                fg_color=badge_bg,
+                corner_radius=6,
+            )
+            self._badge_lbl.pack(side="right", padx=(6, 0))
+
+        self._desc_lbl = ctk.CTkLabel(
+            self,
+            text=description,
+            font=(theme.FONT_FAMILY, 12),
+            text_color=theme.TEXT_SECONDARY,
+            anchor="w",
+            justify="left",
+            wraplength=375,
+        )
+        self._desc_lbl.pack(fill="x", padx=(42, 14), pady=(0, 12))
+
+        widgets = [self, header, self._indicator, self._title_lbl, self._desc_lbl]
+        if self._badge_lbl is not None:
+            widgets.append(self._badge_lbl)
+        for w in widgets:
+            w.bind("<Button-1>", self._handle_click)
+
+    def _handle_click(self, _event: Any = None) -> None:
+        if not self._disabled and self._on_select is not None:
+            self._on_select(self.mode)
+
+    def set_selected(self, selected: bool) -> None:
+        self._selected = selected
+        if selected:
+            border = theme.BORDER_WARN if self._is_warning_mode else theme.BORDER_SELECTED
+            bg = theme.BG_SELECTED_WARN if self._is_warning_mode else theme.BG_SELECTED
+            self.configure(fg_color=bg, border_color=border)
+            self._indicator.configure(text="●", text_color=border)
+        else:
+            self.configure(fg_color=theme.BG_CARD, border_color=theme.BORDER_DEFAULT)
+            self._indicator.configure(text="○", text_color=theme.TEXT_MUTED)
+
+    def set_disabled(self, disabled: bool) -> None:
+        self._disabled = disabled
+        self.configure(cursor="arrow" if disabled else "hand2")
+
+
+class KopiaPlusApp(ctk.CTk):
+    """Główne okno aplikacji desktopowej KopiaPlus."""
+
+    def __init__(self, config_manager: Optional[ConfigManager] = None) -> None:
+        super().__init__()
+        ctk.set_appearance_mode("light")
+
+        self.config_manager = config_manager or ConfigManager()
+        self.title(f"{__app_name__} — Bezpieczna kopia zapasowa")
+        self.configure(fg_color=theme.BG_APP)
+        screen_w = self.winfo_screenwidth()
+        screen_h = self.winfo_screenheight()
+        init_w = min(960, max(780, screen_w - 60))
+        init_h = min(790, max(580, screen_h - 90))
+        self.geometry(f"{init_w}x{init_h}")
+        self.minsize(780, 560)
+        self.protocol("WM_DELETE_WINDOW", self._on_close_app)
+        apply_window_icon(self, is_ctk=True)
+
+        # Stan formularza
+        self._source_var = tk.StringVar()
+        self._dest_var = tk.StringVar()
+        self._profile_var = tk.StringVar(value=NO_PROFILE_LABEL)
+        self._mode: ConflictMode = ConflictMode.UPDATE_NEWER
+        self._ignore_sys_var = tk.BooleanVar(value=True)
+        self._verify_sha_var = tk.BooleanVar(value=False)
+        self._compare_hash_var = tk.BooleanVar(value=False)
+        self._custom_excludes_var = tk.StringVar(value="")
+        self._tolerance_var = tk.StringVar(value="2.0")
+        self._active_marker_id: Optional[str] = None
+        self._active_marker_subpath: str = ""
+        self._advanced_open = False
+
+        # Stan operacji w tle
+        self._is_busy = False
+        self._is_paused = False
+        self._cancel_event = threading.Event()
+        self._pause_event = threading.Event()
+        self._pause_event.set()
+        self._ui_queue: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
+        self._last_log_path: Optional[Path] = None
+        self._last_dest_path: Optional[Path] = None
+        self._poll_job_id: Optional[str] = None
+        self._mode_cards: Dict[ConflictMode, ModeOptionCard] = {}
+
+        self._build_ui()
+        self._restore_saved_state()
+
+        self._source_var.trace_add("write", lambda *_: self._refresh_validation())
+        self._dest_var.trace_add("write", lambda *_: self._refresh_validation())
+        self._refresh_validation()
+        self._poll_ui_queue()
+
+    # ------------------------------------------------------------------
+    # Budowa interfejsu
+    # ------------------------------------------------------------------
+    def _build_ui(self) -> None:
+        # Górny pasek nagłówkowy
+        top_bar = ctk.CTkFrame(
+            self,
+            fg_color=theme.BG_CARD,
+            corner_radius=0,
+            border_width=1,
+            border_color=theme.BORDER_DEFAULT,
+        )
+        top_bar.pack(fill="x", side="top")
+
+        top_inner = ctk.CTkFrame(top_bar, fg_color="transparent")
+        top_inner.pack(fill="x", padx=22, pady=12)
+
+        brand_col = ctk.CTkFrame(top_inner, fg_color="transparent")
+        brand_col.pack(side="left")
+
+        ctk.CTkLabel(
+            brand_col,
+            text=f"{__app_name__}",
+            font=(theme.FONT_FAMILY, 21, "bold"),
+            text_color=theme.PRIMARY,
+            anchor="w",
+        ).pack(anchor="w")
+
+        ctk.CTkLabel(
+            brand_col,
+            text="Prosta i bezpieczna kopia plików 1:1  •  niczego nie usuwa automatycznie",
+            font=(theme.FONT_FAMILY, 12),
+            text_color=theme.TEXT_SECONDARY,
+            anchor="w",
+        ).pack(anchor="w")
+
+        # Pasek profili i raportów po prawej
+        tools_col = ctk.CTkFrame(top_inner, fg_color="transparent")
+        tools_col.pack(side="right")
+
+        ctk.CTkLabel(
+            tools_col,
+            text="Profil:",
+            font=(theme.FONT_FAMILY, 12, "bold"),
+            text_color=theme.TEXT_SECONDARY,
+        ).pack(side="left", padx=(0, 6))
+
+        self._profile_menu = ctk.CTkOptionMenu(
+            tools_col,
+            variable=self._profile_var,
+            values=[NO_PROFILE_LABEL],
+            width=195,
+            height=34,
+            font=(theme.FONT_FAMILY, 12),
+            fg_color=theme.BG_SUBTLE,
+            button_color=theme.NEUTRAL_BTN,
+            button_hover_color=theme.NEUTRAL_BTN_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            dropdown_fg_color=theme.BG_CARD,
+            dropdown_text_color=theme.TEXT_PRIMARY,
+            command=self._on_profile_selected,
+        )
+        self._profile_menu.pack(side="left", padx=(0, 6))
+
+        self._save_profile_btn = ctk.CTkButton(
+            tools_col,
+            text="Zapisz profil",
+            height=34,
+            width=105,
+            font=(theme.FONT_FAMILY, 12, "bold"),
+            fg_color=theme.NEUTRAL_BTN,
+            hover_color=theme.NEUTRAL_BTN_HOVER,
+            text_color=theme.NEUTRAL_BTN_TEXT,
+            corner_radius=8,
+            command=self._on_save_profile,
+        )
+        self._save_profile_btn.pack(side="left", padx=(0, 6))
+
+        self._delete_profile_btn = ctk.CTkButton(
+            tools_col,
+            text="Usuń",
+            height=34,
+            width=62,
+            font=(theme.FONT_FAMILY, 12),
+            fg_color=theme.BG_SUBTLE,
+            hover_color=theme.DANGER_BG,
+            text_color=theme.DANGER,
+            border_width=1,
+            border_color=theme.BORDER_DEFAULT,
+            corner_radius=8,
+            command=self._on_delete_profile,
+        )
+        self._delete_profile_btn.pack(side="left", padx=(0, 8))
+
+        ctk.CTkButton(
+            tools_col,
+            text="Raporty",
+            height=34,
+            width=82,
+            font=(theme.FONT_FAMILY, 12),
+            fg_color=theme.INFO_BG,
+            hover_color="#DBEAFE",
+            text_color=theme.INFO,
+            corner_radius=8,
+            command=lambda: open_path_in_os(get_logs_dir()),
+        ).pack(side="left")
+
+        # Główny przewijany obszar roboczy
+        self._scroll = ctk.CTkScrollableFrame(
+            self,
+            fg_color=theme.BG_APP,
+            corner_radius=0,
+        )
+        self._scroll.pack(fill="both", expand=True, padx=0, pady=0)
+
+        body = ctk.CTkFrame(self._scroll, fg_color="transparent")
+        body.pack(fill="x", padx=22, pady=16)
+
+        self._build_step1_folders(body)
+        self._build_step2_modes(body)
+        self._build_advanced_section(body)
+        self._build_step3_actions_and_progress(body)
+
+    def _make_section_card(
+        self, parent: tk.Misc, step_num: str, title: str, subtitle: str
+    ) -> ctk.CTkFrame:
+        card = ctk.CTkFrame(
+            parent,
+            fg_color=theme.BG_CARD,
+            corner_radius=14,
+            border_width=1,
+            border_color=theme.BORDER_DEFAULT,
+        )
+        card.pack(fill="x", pady=(0, 14))
+
+        head = ctk.CTkFrame(card, fg_color="transparent")
+        head.pack(fill="x", padx=18, pady=(14, 10))
+
+        badge = ctk.CTkLabel(
+            head,
+            text=step_num,
+            width=28,
+            height=28,
+            corner_radius=14,
+            fg_color=theme.PRIMARY,
+            text_color="#FFFFFF",
+            font=(theme.FONT_FAMILY, 13, "bold"),
+        )
+        badge.pack(side="left", padx=(0, 10))
+
+        text_box = ctk.CTkFrame(head, fg_color="transparent")
+        text_box.pack(side="left", fill="x", expand=True)
+
+        ctk.CTkLabel(
+            text_box,
+            text=title,
+            font=(theme.FONT_FAMILY, 15, "bold"),
+            text_color=theme.TEXT_PRIMARY,
+            anchor="w",
+        ).pack(fill="x")
+
+        ctk.CTkLabel(
+            text_box,
+            text=subtitle,
+            font=(theme.FONT_FAMILY, 12),
+            text_color=theme.TEXT_SECONDARY,
+            anchor="w",
+        ).pack(fill="x")
+
+        content = ctk.CTkFrame(card, fg_color="transparent")
+        content.pack(fill="x", padx=18, pady=(0, 16))
+        return content
+
+    def _build_step1_folders(self, parent: tk.Misc) -> None:
+        content = self._make_section_card(
+            parent,
+            step_num="1",
+            title="Wybierz foldery",
+            subtitle="Wskaż, skąd chcesz skopiować pliki i gdzie zapisać ich kopię (np. dysk zewnętrzny USB).",
+        )
+
+        # Folder źródłowy
+        ctk.CTkLabel(
+            content,
+            text="Skąd kopiować (folder źródłowy):",
+            font=(theme.FONT_FAMILY, 12, "bold"),
+            text_color=theme.TEXT_PRIMARY,
+            anchor="w",
+        ).pack(fill="x", pady=(0, 4))
+
+        src_row = ctk.CTkFrame(content, fg_color="transparent")
+        src_row.pack(fill="x", pady=(0, 12))
+
+        self._source_entry = ctk.CTkEntry(
+            src_row,
+            textvariable=self._source_var,
+            placeholder_text="Np. C:\\Users\\Jan\\Dokumenty",
+            height=38,
+            font=(theme.FONT_FAMILY, 13),
+            fg_color=theme.BG_SUBTLE,
+            border_color=theme.BORDER_DEFAULT,
+            text_color=theme.TEXT_PRIMARY,
+        )
+        self._source_entry.pack(side="left", fill="x", expand=True, padx=(0, 10))
+
+        self._browse_src_btn = ctk.CTkButton(
+            src_row,
+            text="Wybierz folder...",
+            height=38,
+            width=145,
+            font=(theme.FONT_FAMILY, 13, "bold"),
+            fg_color=theme.PRIMARY,
+            hover_color=theme.PRIMARY_HOVER,
+            text_color="#FFFFFF",
+            corner_radius=8,
+            command=self._browse_source,
+        )
+        self._browse_src_btn.pack(side="right")
+
+        # Folder docelowy
+        ctk.CTkLabel(
+            content,
+            text="Dokąd zapisać kopię (folder docelowy / dysk USB):",
+            font=(theme.FONT_FAMILY, 12, "bold"),
+            text_color=theme.TEXT_PRIMARY,
+            anchor="w",
+        ).pack(fill="x", pady=(0, 4))
+
+        dst_row = ctk.CTkFrame(content, fg_color="transparent")
+        dst_row.pack(fill="x", pady=(0, 6))
+
+        self._dest_entry = ctk.CTkEntry(
+            dst_row,
+            textvariable=self._dest_var,
+            placeholder_text="Np. E:\\Kopia_Dokumenty",
+            height=38,
+            font=(theme.FONT_FAMILY, 13),
+            fg_color=theme.BG_SUBTLE,
+            border_color=theme.BORDER_DEFAULT,
+            text_color=theme.TEXT_PRIMARY,
+        )
+        self._dest_entry.pack(side="left", fill="x", expand=True, padx=(0, 10))
+
+        self._browse_dst_btn = ctk.CTkButton(
+            dst_row,
+            text="Wybierz folder...",
+            height=38,
+            width=145,
+            font=(theme.FONT_FAMILY, 13, "bold"),
+            fg_color=theme.PRIMARY,
+            hover_color=theme.PRIMARY_HOVER,
+            text_color="#FFFFFF",
+            corner_radius=8,
+            command=self._browse_dest,
+        )
+        self._browse_dst_btn.pack(side="right")
+
+        # Baner walidacji / wolnego miejsca / wykrycia dysku USB
+        self._folder_status_box = ctk.CTkFrame(
+            content, fg_color=theme.BG_SUBTLE, corner_radius=8
+        )
+        self._folder_status_box.pack(fill="x", pady=(4, 0))
+
+        self._folder_status_lbl = ctk.CTkLabel(
+            self._folder_status_box,
+            text="Wybierz oba foldery, aby rozpocząć.",
+            font=(theme.FONT_FAMILY, 12),
+            text_color=theme.TEXT_SECONDARY,
+            anchor="w",
+            justify="left",
+            wraplength=820,
+        )
+        self._folder_status_lbl.pack(fill="x", padx=12, pady=7)
+
+    def _build_step2_modes(self, parent: tk.Misc) -> None:
+        content = self._make_section_card(
+            parent,
+            step_num="2",
+            title="Co zrobić, gdy plik o tej samej nazwie już istnieje w kopii?",
+            subtitle="Nowe pliki kopiowane są zawsze. Poniżej zdecyduj, jak traktować pliki już obecne w folderze docelowym.",
+        )
+
+        grid = ctk.CTkFrame(content, fg_color="transparent")
+        grid.pack(fill="x")
+        grid.grid_columnconfigure(0, weight=1, uniform="mode_col")
+        grid.grid_columnconfigure(1, weight=1, uniform="mode_col")
+
+        cards_spec = [
+            (
+                0,
+                0,
+                ConflictMode.UPDATE_NEWER,
+                "Aktualizuj tylko nowe i zmienione",
+                ConflictMode.UPDATE_NEWER.short_description_pl,
+                "ZALECANE",
+                theme.SUCCESS_BG,
+                theme.SUCCESS,
+                False,
+            ),
+            (
+                0,
+                1,
+                ConflictMode.SKIP_EXISTING,
+                "Tylko nowe pliki (nigdy nie nadpisuj)",
+                ConflictMode.SKIP_EXISTING.short_description_pl,
+                "BEZ NADPISYWANIA",
+                theme.INFO_BG,
+                theme.INFO,
+                False,
+            ),
+            (
+                1,
+                0,
+                ConflictMode.ASK_USER,
+                "Pytaj mnie za każdym razem",
+                ConflictMode.ASK_USER.short_description_pl,
+                "PEŁNA KONTROLA",
+                theme.BG_SUBTLE,
+                theme.TEXT_SECONDARY,
+                False,
+            ),
+            (
+                1,
+                1,
+                ConflictMode.OVERWRITE_ALL,
+                "Zastąp wszystkie pliki",
+                ConflictMode.OVERWRITE_ALL.short_description_pl,
+                "NADPISUJE",
+                theme.WARNING_BG,
+                theme.WARNING,
+                True,
+            ),
+        ]
+
+        for row, col, mode, title, desc, badge, b_bg, b_fg, is_warn in cards_spec:
+            card = ModeOptionCard(
+                grid,
+                mode=mode,
+                title=title,
+                description=desc,
+                badge_text=badge,
+                badge_bg=b_bg,
+                badge_fg=b_fg,
+                is_warning_mode=is_warn,
+                on_select=self._select_mode,
+            )
+            padx = (0, 6) if col == 0 else (6, 0)
+            pady = (0, 10) if row == 0 else (0, 0)
+            card.grid(row=row, column=col, sticky="nsew", padx=padx, pady=pady)
+            self._mode_cards[mode] = card
+
+        self._select_mode(ConflictMode.UPDATE_NEWER)
+
+    def _build_advanced_section(self, parent: tk.Misc) -> None:
+        wrapper = ctk.CTkFrame(
+            parent,
+            fg_color=theme.BG_CARD,
+            corner_radius=12,
+            border_width=1,
+            border_color=theme.BORDER_DEFAULT,
+        )
+        wrapper.pack(fill="x", pady=(0, 14))
+
+        self._adv_toggle_btn = ctk.CTkButton(
+            wrapper,
+            text="▸  Dodatkowe ustawienia (filtry, weryfikacja SHA-256, rozpoznawanie dysku USB)",
+            anchor="w",
+            height=40,
+            font=(theme.FONT_FAMILY, 12, "bold"),
+            fg_color="transparent",
+            hover_color=theme.BG_SUBTLE,
+            text_color=theme.TEXT_SECONDARY,
+            corner_radius=10,
+            command=self._toggle_advanced,
+        )
+        self._adv_toggle_btn.pack(fill="x", padx=8, pady=4)
+
+        self._adv_panel = ctk.CTkFrame(wrapper, fg_color="transparent")
+        # Domyślnie zwinięte, żeby nie przytłaczać nietechnicznego użytkownika
+
+        self._chk_ignore_sys = ctk.CTkCheckBox(
+            self._adv_panel,
+            text="Pomijaj pliki tymczasowe i systemowe (zalecane: ~$*, Thumbs.db, desktop.ini)",
+            variable=self._ignore_sys_var,
+            font=(theme.FONT_FAMILY, 12),
+            text_color=theme.TEXT_PRIMARY,
+            fg_color=theme.PRIMARY,
+            hover_color=theme.PRIMARY_HOVER,
+        )
+        self._chk_ignore_sys.pack(anchor="w", pady=(4, 8))
+
+        self._chk_verify_sha = ctk.CTkCheckBox(
+            self._adv_panel,
+            text="Sprawdzaj poprawność zapisu każdego pliku sumą SHA-256 (wolniejsze, maksymalna pewność)",
+            variable=self._verify_sha_var,
+            font=(theme.FONT_FAMILY, 12),
+            text_color=theme.TEXT_PRIMARY,
+            fg_color=theme.PRIMARY,
+            hover_color=theme.PRIMARY_HOVER,
+        )
+        self._chk_verify_sha.pack(anchor="w", pady=(0, 8))
+
+        self._chk_compare_hash = ctk.CTkCheckBox(
+            self._adv_panel,
+            text="W trybie aktualizacji sprawdzaj treść pliku (SHA-256), nawet gdy data i rozmiar są identyczne",
+            variable=self._compare_hash_var,
+            font=(theme.FONT_FAMILY, 12),
+            text_color=theme.TEXT_PRIMARY,
+            fg_color=theme.PRIMARY,
+            hover_color=theme.PRIMARY_HOVER,
+        )
+        self._chk_compare_hash.pack(anchor="w", pady=(0, 10))
+
+        excl_row = ctk.CTkFrame(self._adv_panel, fg_color="transparent")
+        excl_row.pack(fill="x", pady=(0, 8))
+
+        ctk.CTkLabel(
+            excl_row,
+            text="Dodatkowe wykluczenia (po przecinku, np. *.bak, temp, cache):",
+            font=(theme.FONT_FAMILY, 12),
+            text_color=theme.TEXT_SECONDARY,
+        ).pack(side="left", padx=(0, 10))
+
+        self._excludes_entry = ctk.CTkEntry(
+            excl_row,
+            textvariable=self._custom_excludes_var,
+            placeholder_text="np. *.bak, *.tmp, cache",
+            height=32,
+            font=(theme.FONT_FAMILY, 12),
+            fg_color=theme.BG_SUBTLE,
+            border_color=theme.BORDER_DEFAULT,
+        )
+        self._excludes_entry.pack(side="left", fill="x", expand=True)
+
+        bottom_adv = ctk.CTkFrame(self._adv_panel, fg_color="transparent")
+        bottom_adv.pack(fill="x", pady=(2, 6))
+
+        ctk.CTkLabel(
+            bottom_adv,
+            text="Tolerancja czasu (s, dla dysków FAT32/exFAT):",
+            font=(theme.FONT_FAMILY, 12),
+            text_color=theme.TEXT_SECONDARY,
+        ).pack(side="left", padx=(0, 8))
+
+        self._tol_entry = ctk.CTkEntry(
+            bottom_adv,
+            textvariable=self._tolerance_var,
+            width=64,
+            height=32,
+            font=(theme.FONT_FAMILY, 12),
+            fg_color=theme.BG_SUBTLE,
+            border_color=theme.BORDER_DEFAULT,
+        )
+        self._tol_entry.pack(side="left")
+
+        self._tag_usb_btn = ctk.CTkButton(
+            bottom_adv,
+            text="Oznacz dysk docelowy (rozpoznawanie USB przy zmianie litery)",
+            height=32,
+            font=(theme.FONT_FAMILY, 12),
+            fg_color=theme.INFO_BG,
+            hover_color="#DBEAFE",
+            text_color=theme.INFO,
+            corner_radius=8,
+            command=self._on_tag_usb_drive,
+        )
+        self._tag_usb_btn.pack(side="right")
+
+    def _build_step3_actions_and_progress(self, parent: tk.Misc) -> None:
+        content = self._make_section_card(
+            parent,
+            step_num="3",
+            title="Sprawdź i uruchom kopiowanie",
+            subtitle="Możesz najpierw uruchomić bezpieczny podgląd (bez kopiowania), albo od razu rozpocząć archiwizację.",
+        )
+
+        # Pasek uspokajający
+        safe_bar = ctk.CTkFrame(
+            content,
+            fg_color=theme.SUCCESS_BG,
+            corner_radius=8,
+            border_width=1,
+            border_color=theme.SUCCESS_BORDER,
+        )
+        safe_bar.pack(fill="x", pady=(0, 12))
+        ctk.CTkLabel(
+            safe_bar,
+            text=(
+                "Bezpieczeństwo danych: KopiaPlus nigdy nie kasuje plików z folderu docelowego. "
+                "Każdy plik jest zapisywany atomowo — nagłe odłączenie dysku nie uszkodzi starej kopii."
+            ),
+            font=(theme.FONT_FAMILY, 12),
+            text_color=theme.SUCCESS,
+            anchor="w",
+            justify="left",
+            wraplength=820,
+        ).pack(fill="x", padx=12, pady=8)
+
+        # Główne przyciski akcji
+        action_row = ctk.CTkFrame(content, fg_color="transparent")
+        action_row.pack(fill="x", pady=(0, 14))
+
+        self._preview_btn = ctk.CTkButton(
+            action_row,
+            text="Sprawdź przed kopiowaniem (Podgląd)",
+            height=44,
+            width=290,
+            font=(theme.FONT_FAMILY, 13, "bold"),
+            fg_color=theme.INFO_BG,
+            hover_color="#DBEAFE",
+            text_color=theme.INFO,
+            border_width=1,
+            border_color=theme.INFO_BORDER,
+            corner_radius=10,
+            command=self._on_preview_click,
+        )
+        self._preview_btn.pack(side="left", padx=(0, 10))
+
+        self._start_btn = ctk.CTkButton(
+            action_row,
+            text="Rozpocznij kopiowanie",
+            height=44,
+            width=240,
+            font=(theme.FONT_FAMILY, 14, "bold"),
+            fg_color=theme.SUCCESS_BTN,
+            hover_color=theme.SUCCESS_BTN_HOVER,
+            text_color="#FFFFFF",
+            corner_radius=10,
+            command=self._on_start_click,
+        )
+        self._start_btn.pack(side="left")
+
+        # Przyciski sterowania w trakcie pracy (po prawej)
+        self._cancel_btn = ctk.CTkButton(
+            action_row,
+            text="Przerwij",
+            height=44,
+            width=110,
+            font=(theme.FONT_FAMILY, 13, "bold"),
+            fg_color=theme.DANGER_BTN,
+            hover_color=theme.DANGER_BTN_HOVER,
+            text_color="#FFFFFF",
+            corner_radius=10,
+            command=self._on_cancel_click,
+        )
+
+        self._pause_btn = ctk.CTkButton(
+            action_row,
+            text="Wstrzymaj",
+            height=44,
+            width=120,
+            font=(theme.FONT_FAMILY, 13, "bold"),
+            fg_color=theme.NEUTRAL_BTN,
+            hover_color=theme.NEUTRAL_BTN_HOVER,
+            text_color=theme.NEUTRAL_BTN_TEXT,
+            corner_radius=10,
+            command=self._on_pause_toggle,
+        )
+
+        # Panel postępu
+        prog_box = ctk.CTkFrame(
+            content,
+            fg_color=theme.BG_SUBTLE,
+            corner_radius=10,
+            border_width=1,
+            border_color=theme.BORDER_DEFAULT,
+        )
+        prog_box.pack(fill="x")
+
+        prog_head = ctk.CTkFrame(prog_box, fg_color="transparent")
+        prog_head.pack(fill="x", padx=14, pady=(10, 4))
+
+        self._status_lbl = ctk.CTkLabel(
+            prog_head,
+            text="Gotowy do pracy",
+            font=(theme.FONT_FAMILY, 13, "bold"),
+            text_color=theme.TEXT_PRIMARY,
+            anchor="w",
+        )
+        self._status_lbl.pack(side="left", fill="x", expand=True)
+
+        self._percent_lbl = ctk.CTkLabel(
+            prog_head,
+            text="0%",
+            font=(theme.FONT_FAMILY, 13, "bold"),
+            text_color=theme.PRIMARY,
+            anchor="e",
+        )
+        self._percent_lbl.pack(side="right")
+
+        self._progress_bar = ctk.CTkProgressBar(
+            prog_box,
+            height=14,
+            corner_radius=7,
+            fg_color="#E2E8F0",
+            progress_color=theme.PRIMARY,
+        )
+        self._progress_bar.pack(fill="x", padx=14, pady=(2, 8))
+        self._progress_bar.set(0.0)
+
+        self._metrics_lbl = ctk.CTkLabel(
+            prog_box,
+            text="Prędkość: —   •   Pozostały czas: —   •   Dane: 0 B / 0 B",
+            font=(theme.FONT_FAMILY, 12),
+            text_color=theme.TEXT_SECONDARY,
+            anchor="w",
+        )
+        self._metrics_lbl.pack(fill="x", padx=14, pady=(0, 3))
+
+        self._current_file_lbl = ctk.CTkLabel(
+            prog_box,
+            text="Bieżący plik: —",
+            font=(theme.FONT_FAMILY, 12),
+            text_color=theme.TEXT_MUTED,
+            anchor="w",
+        )
+        self._current_file_lbl.pack(fill="x", padx=14, pady=(0, 8))
+
+        # Liczniki + przyciski po zakończeniu
+        bottom_prog = ctk.CTkFrame(prog_box, fg_color="transparent")
+        bottom_prog.pack(fill="x", padx=14, pady=(0, 12))
+
+        self._counters_lbl = ctk.CTkLabel(
+            bottom_prog,
+            text="Nowe: 0   |   Zastąpione: 0   |   Pominięte: 0   |   Błędy: 0",
+            font=(theme.FONT_FAMILY, 12, "bold"),
+            text_color=theme.TEXT_PRIMARY,
+            anchor="w",
+        )
+        self._counters_lbl.pack(side="left")
+
+        self._open_dest_btn = ctk.CTkButton(
+            bottom_prog,
+            text="Otwórz folder docelowy",
+            height=30,
+            font=(theme.FONT_FAMILY, 12),
+            fg_color=theme.NEUTRAL_BTN,
+            hover_color=theme.NEUTRAL_BTN_HOVER,
+            text_color=theme.NEUTRAL_BTN_TEXT,
+            corner_radius=8,
+            command=self._on_open_dest,
+        )
+
+        self._open_report_btn = ctk.CTkButton(
+            bottom_prog,
+            text="Otwórz raport",
+            height=30,
+            font=(theme.FONT_FAMILY, 12, "bold"),
+            fg_color=theme.INFO_BG,
+            hover_color="#DBEAFE",
+            text_color=theme.INFO,
+            corner_radius=8,
+            command=self._on_open_report,
+        )
+
+    # ------------------------------------------------------------------
+    # Obsługa formularza, profili i walidacji
+    # ------------------------------------------------------------------
+    def _select_mode(self, mode: ConflictMode) -> None:
+        self._mode = mode
+        for m, card in self._mode_cards.items():
+            card.set_selected(m == mode)
+
+    def _toggle_advanced(self) -> None:
+        self._advanced_open = not self._advanced_open
+        if self._advanced_open:
+            self._adv_toggle_btn.configure(
+                text="▾  Dodatkowe ustawienia (filtry, weryfikacja SHA-256, rozpoznawanie dysku USB)"
+            )
+            self._adv_panel.pack(fill="x", padx=18, pady=(0, 12))
+        else:
+            self._adv_toggle_btn.configure(
+                text="▸  Dodatkowe ustawienia (filtry, weryfikacja SHA-256, rozpoznawanie dysku USB)"
+            )
+            self._adv_panel.pack_forget()
+
+    def _browse_source(self) -> None:
+        initial = self._source_var.get().strip() or str(Path.home())
+        chosen = filedialog.askdirectory(
+            title="Wybierz folder źródłowy (skąd kopiować pliki)",
+            initialdir=initial if Path(initial).exists() else str(Path.home()),
+        )
+        if chosen:
+            self._source_var.set(str(Path(chosen)))
+
+    def _browse_dest(self) -> None:
+        initial = self._dest_var.get().strip() or str(Path.home())
+        chosen = filedialog.askdirectory(
+            title="Wybierz folder docelowy (dokąd zapisać kopię)",
+            initialdir=initial if Path(initial).exists() else str(Path.home()),
+        )
+        if chosen:
+            self._dest_var.set(str(Path(chosen)))
+            self._active_marker_id = None
+            self._active_marker_subpath = ""
+
+    def _get_time_tolerance(self) -> float:
+        raw = self._tolerance_var.get().strip().replace(",", ".")
+        try:
+            val = float(raw)
+            return max(0.0, val)
+        except ValueError:
+            return 2.0
+
+    def _refresh_validation(self) -> None:
+        src = self._source_var.get().strip()
+        dst = self._dest_var.get().strip()
+
+        if not src and not dst:
+            self._folder_status_box.configure(fg_color=theme.BG_SUBTLE)
+            self._folder_status_lbl.configure(
+                text="Wskaż folder źródłowy oraz folder docelowy, aby odblokować podgląd i kopiowanie.",
+                text_color=theme.TEXT_SECONDARY,
+            )
+            self._set_action_buttons_ready(False)
+            return
+
+        ok, msg = validate_folder_pair(src, dst)
+        if not ok:
+            self._folder_status_box.configure(fg_color=theme.DANGER_BG)
+            self._folder_status_lbl.configure(text=f"Uwaga: {msg}", text_color=theme.DANGER)
+            self._set_action_buttons_ready(False)
+            return
+
+        dst_path = Path(dst)
+        free = get_free_space_bytes(dst_path)
+        parts: List[str] = ["Ścieżki są poprawne."]
+        if free is not None:
+            parts.append(f"Wolne miejsce na dysku docelowym: {format_bytes(free)}.")
+        if not dst_path.exists():
+            parts.append("Folder docelowy zostanie utworzony automatycznie.")
+
+        self._folder_status_box.configure(fg_color=theme.SUCCESS_BG)
+        self._folder_status_lbl.configure(
+            text="  •  ".join(parts),
+            text_color=theme.SUCCESS,
+        )
+        self._set_action_buttons_ready(True)
+
+    def _set_action_buttons_ready(self, ready: bool) -> None:
+        if self._is_busy:
+            return
+        state = "normal" if ready else "disabled"
+        self._preview_btn.configure(state=state)
+        self._start_btn.configure(state=state)
+
+    def _refresh_profile_dropdown(self) -> None:
+        names = [NO_PROFILE_LABEL] + [p.name for p in self.config_manager.profiles]
+        self._profile_menu.configure(values=names)
+        if self._profile_var.get() not in names:
+            self._profile_var.set(NO_PROFILE_LABEL)
+
+    def _restore_saved_state(self) -> None:
+        self._refresh_profile_dropdown()
+        last_prof = self.config_manager.last_profile_name
+        if last_prof and self.config_manager.get_profile(last_prof):
+            self._profile_var.set(last_prof)
+            self._apply_profile(self.config_manager.get_profile(last_prof))  # type: ignore[arg-type]
+            return
+
+        st = self.config_manager.last_state
+        if not st:
+            return
+        self._source_var.set(str(st.get("source_dir", "")))
+        self._dest_var.set(str(st.get("dest_dir", "")))
+        try:
+            self._select_mode(ConflictMode(st.get("conflict_mode", ConflictMode.UPDATE_NEWER.value)))
+        except ValueError:
+            self._select_mode(ConflictMode.UPDATE_NEWER)
+        self._ignore_sys_var.set(bool(st.get("ignore_system_files", True)))
+        self._verify_sha_var.set(bool(st.get("verify_after_copy", False)))
+        self._compare_hash_var.set(bool(st.get("compare_hash_on_same_meta", False)))
+        self._custom_excludes_var.set(str(st.get("custom_excludes_raw", "")))
+        self._tolerance_var.set(str(st.get("time_tolerance_sec", "2.0")))
+        self._active_marker_id = st.get("marker_id") or None
+        self._active_marker_subpath = str(st.get("marker_relative_subpath", ""))
+        self._try_rediscover_usb_marker()
+
+    def _current_state_dict(self) -> Dict[str, Any]:
+        return {
+            "source_dir": self._source_var.get().strip(),
+            "dest_dir": self._dest_var.get().strip(),
+            "conflict_mode": self._mode.value,
+            "ignore_system_files": bool(self._ignore_sys_var.get()),
+            "verify_after_copy": bool(self._verify_sha_var.get()),
+            "compare_hash_on_same_meta": bool(self._compare_hash_var.get()),
+            "custom_excludes_raw": self._custom_excludes_var.get().strip(),
+            "time_tolerance_sec": self._get_time_tolerance(),
+            "marker_id": self._active_marker_id,
+            "marker_relative_subpath": self._active_marker_subpath,
+        }
+
+    def _apply_profile(self, profile: BackupProfile) -> None:
+        self._source_var.set(profile.source_dir)
+        self._dest_var.set(profile.dest_dir)
+        self._select_mode(profile.conflict_mode)
+        self._ignore_sys_var.set(profile.ignore_system_files)
+        self._verify_sha_var.set(profile.verify_after_copy)
+        self._compare_hash_var.set(profile.compare_hash_on_same_meta)
+        self._custom_excludes_var.set(", ".join(profile.custom_excludes))
+        self._tolerance_var.set(str(profile.time_tolerance_sec))
+        self._active_marker_id = profile.marker_id
+        self._active_marker_subpath = profile.marker_relative_subpath
+        self._try_rediscover_usb_marker(profile_name=profile.name)
+        self._refresh_validation()
+
+    def _try_rediscover_usb_marker(self, profile_name: Optional[str] = None) -> None:
+        if not self._active_marker_id:
+            return
+        current_dst = Path(self._dest_var.get().strip()) if self._dest_var.get().strip() else None
+        drive_missing = (
+            current_dst is not None
+            and bool(current_dst.drive)
+            and not Path(current_dst.drive + "\\").exists()
+        )
+        if drive_missing or current_dst is None:
+            found = find_destination_by_marker(
+                self._active_marker_id, self._active_marker_subpath
+            )
+            if found is not None and str(found) != str(current_dst):
+                self._dest_var.set(str(found))
+                messagebox.showinfo(
+                    "Rozpoznano dysk USB",
+                    f"Twój oznaczony dysk docelowy został podłączony pod inną literą.\n\n"
+                    f"Ścieżka docelowa została automatycznie zaktualizowana na:\n{found}",
+                    parent=self,
+                )
+                if profile_name:
+                    prof = self.config_manager.get_profile(profile_name)
+                    if prof:
+                        prof.dest_dir = str(found)
+                        self.config_manager.upsert_profile(prof)
+
+    def _on_profile_selected(self, choice: str) -> None:
+        if choice == NO_PROFILE_LABEL:
+            self.config_manager.last_profile_name = None
+            self.config_manager.save()
+            return
+        profile = self.config_manager.get_profile(choice)
+        if profile:
+            self.config_manager.last_profile_name = profile.name
+            self.config_manager.save()
+            self._apply_profile(profile)
+
+    def _on_save_profile(self) -> None:
+        src = self._source_var.get().strip()
+        dst = self._dest_var.get().strip()
+        if not src or not dst:
+            messagebox.showwarning(
+                "Brak folderów",
+                "Najpierw wybierz folder źródłowy i docelowy, a potem zapisz profil.",
+                parent=self,
+            )
+            return
+
+        dialog = ctk.CTkInputDialog(
+            text="Podaj czytelną nazwę dla tego profilu (np. „Dokumenty -> Dysk USB”):",
+            title="Zapisz profil",
+        )
+        name = dialog.get_input()
+        if not name or not name.strip():
+            return
+        clean_name = name.strip()
+
+        profile = BackupProfile(
+            name=clean_name,
+            source_dir=src,
+            dest_dir=dst,
+            conflict_mode=self._mode,
+            ignore_system_files=bool(self._ignore_sys_var.get()),
+            custom_excludes=parse_custom_excludes(self._custom_excludes_var.get()),
+            verify_after_copy=bool(self._verify_sha_var.get()),
+            compare_hash_on_same_meta=bool(self._compare_hash_var.get()),
+            time_tolerance_sec=self._get_time_tolerance(),
+            marker_id=self._active_marker_id,
+            marker_relative_subpath=self._active_marker_subpath,
+        )
+        self.config_manager.upsert_profile(profile)
+        self._refresh_profile_dropdown()
+        self._profile_var.set(clean_name)
+        messagebox.showinfo(
+            "Profil zapisany",
+            f"Zapisano profil „{clean_name}”.\nNastępnym razem możesz go wybrać jednym kliknięciem.",
+            parent=self,
+        )
+
+    def _on_delete_profile(self) -> None:
+        selected = self._profile_var.get()
+        if selected == NO_PROFILE_LABEL:
+            messagebox.showinfo(
+                "Brak wybranego profilu",
+                "Wybierz z listy profil, który chcesz usunąć.",
+                parent=self,
+            )
+            return
+        if messagebox.askyesno(
+            "Usunąć profil?",
+            f"Czy na pewno chcesz usunąć zapisany profil „{selected}”?\n"
+            "(Same pliki na dysku pozostaną nietknięte.)",
+            parent=self,
+        ):
+            self.config_manager.delete_profile(selected)
+            self._profile_var.set(NO_PROFILE_LABEL)
+            self._refresh_profile_dropdown()
+
+    def _on_tag_usb_drive(self) -> None:
+        dst = self._dest_var.get().strip()
+        if not dst:
+            messagebox.showwarning(
+                "Wybierz folder docelowy",
+                "Najpierw wskaż folder docelowy na dysku, który chcesz oznaczyć.",
+                parent=self,
+            )
+            return
+        dst_path = Path(dst)
+        try:
+            label = self._profile_var.get()
+            if label == NO_PROFILE_LABEL:
+                label = "Dysk kopii KopiaPlus"
+            marker_id, rel_subpath = create_drive_marker(dst_path, label=label)
+        except OSError as exc:
+            messagebox.showerror(
+                "Nie udało się oznaczyć dysku",
+                f"Nie można zapisać pliku-znacznika na dysku docelowym:\n{exc}",
+                parent=self,
+            )
+            return
+
+        self._active_marker_id = marker_id
+        self._active_marker_subpath = rel_subpath
+        selected = self._profile_var.get()
+        if selected != NO_PROFILE_LABEL:
+            prof = self.config_manager.get_profile(selected)
+            if prof:
+                prof.marker_id = marker_id
+                prof.marker_relative_subpath = rel_subpath
+                self.config_manager.upsert_profile(prof)
+
+        messagebox.showinfo(
+            "Dysk został oznaczony",
+            "Zapisano plik-znacznik na dysku docelowym.\n\n"
+            "Gdy zapiszesz profil, KopiaPlus automatycznie odnajdzie ten dysk USB "
+            "nawet wtedy, gdy Windows przypisze mu inną literę dysku.",
+            parent=self,
+        )
+
+    # ------------------------------------------------------------------
+    # Uruchamianie skanowania (Podgląd) i kopiowania
+    # ------------------------------------------------------------------
+    def _set_busy(self, busy: bool, allow_pause: bool = False) -> None:
+        self._is_busy = busy
+        state = "disabled" if busy else "normal"
+
+        self._source_entry.configure(state=state)
+        self._dest_entry.configure(state=state)
+        self._browse_src_btn.configure(state=state)
+        self._browse_dst_btn.configure(state=state)
+        self._profile_menu.configure(state=state)
+        self._save_profile_btn.configure(state=state)
+        self._delete_profile_btn.configure(state=state)
+        self._chk_ignore_sys.configure(state=state)
+        self._chk_verify_sha.configure(state=state)
+        self._chk_compare_hash.configure(state=state)
+        self._excludes_entry.configure(state=state)
+        self._tol_entry.configure(state=state)
+        self._tag_usb_btn.configure(state=state)
+
+        for card in self._mode_cards.values():
+            card.set_disabled(busy)
+
+        if busy:
+            self._preview_btn.configure(state="disabled")
+            self._start_btn.configure(state="disabled")
+            self._open_report_btn.pack_forget()
+            self._open_dest_btn.pack_forget()
+            self._cancel_btn.pack(side="right")
+            if allow_pause:
+                self._pause_btn.configure(text="Wstrzymaj")
+                self._pause_btn.pack(side="right", padx=(0, 8))
+            else:
+                self._pause_btn.pack_forget()
+        else:
+            self._cancel_btn.pack_forget()
+            self._pause_btn.pack_forget()
+            self._is_paused = False
+            self._pause_event.set()
+            self._refresh_validation()
+
+    def _on_preview_click(self) -> None:
+        ok, msg = validate_folder_pair(self._source_var.get(), self._dest_var.get())
+        if not ok:
+            messagebox.showwarning("Sprawdź wybrane foldery", msg, parent=self)
+            return
+
+        self.config_manager.save_last_state(self._current_state_dict())
+        self._cancel_event.clear()
+        self._pause_event.set()
+        self._set_busy(True, allow_pause=False)
+        self._progress_bar.configure(mode="indeterminate")
+        self._progress_bar.start()
+        self._status_lbl.configure(
+            text="Skanowanie folderów (podgląd zmian)...", text_color=theme.PRIMARY
+        )
+        self._percent_lbl.configure(text="Skanowanie")
+        self._metrics_lbl.configure(text="Trwa analizowanie plików — nic jeszcze nie jest kopiowane.")
+        self._current_file_lbl.configure(text="Bieżący plik: —")
+
+        params = self._collect_run_params()
+        thread = threading.Thread(
+            target=self._worker_scan_only, args=(params,), daemon=True
+        )
+        thread.start()
+
+    def _on_start_click(self) -> None:
+        ok, msg = validate_folder_pair(self._source_var.get(), self._dest_var.get())
+        if not ok:
+            messagebox.showwarning("Sprawdź wybrane foldery", msg, parent=self)
+            return
+
+        if self._mode == ConflictMode.OVERWRITE_ALL:
+            confirmed = messagebox.askyesno(
+                "Potwierdź nadpisywanie plików",
+                "Wybrano tryb „Zastąp wszystkie pliki”.\n\n"
+                "Wszystkie istniejące pliki o tej samej nazwie w folderze docelowym "
+                "zostaną zastąpione wersją ze źródła.\n\n"
+                "Czy na pewno chcesz kontynuować?",
+                parent=self,
+            )
+            if not confirmed:
+                return
+
+        self._start_backup_pipeline(precomputed_plan=None)
+
+    def _start_backup_pipeline(self, precomputed_plan: Optional[ScanSummary]) -> None:
+        self.config_manager.save_last_state(self._current_state_dict())
+        self._cancel_event.clear()
+        self._pause_event.set()
+        self._is_paused = False
+        self._set_busy(True, allow_pause=True)
+
+        self._progress_bar.stop()
+        self._progress_bar.configure(mode="determinate", progress_color=theme.PRIMARY)
+        self._progress_bar.set(0.0)
+        self._percent_lbl.configure(text="0%")
+        self._status_lbl.configure(
+            text=(
+                "Przygotowywanie kopiowania..."
+                if precomputed_plan is not None
+                else "Skanowanie folderów przed kopiowaniem..."
+            ),
+            text_color=theme.PRIMARY,
+        )
+        self._counters_lbl.configure(
+            text="Nowe: 0   |   Zastąpione: 0   |   Pominięte: 0   |   Błędy: 0"
+        )
+
+        params = self._collect_run_params()
+        thread = threading.Thread(
+            target=self._worker_run_backup,
+            args=(params, precomputed_plan),
+            daemon=True,
+        )
+        thread.start()
+
+    def _collect_run_params(self) -> Dict[str, Any]:
+        profile_name = self._profile_var.get()
+        return {
+            "source_dir": Path(self._source_var.get().strip()),
+            "dest_dir": Path(self._dest_var.get().strip()),
+            "mode": self._mode,
+            "ignore_system_files": bool(self._ignore_sys_var.get()),
+            "custom_excludes": parse_custom_excludes(self._custom_excludes_var.get()),
+            "verify_after_copy": bool(self._verify_sha_var.get()),
+            "compare_hash_on_same_meta": bool(self._compare_hash_var.get()),
+            "time_tolerance_sec": self._get_time_tolerance(),
+            "profile_name": None if profile_name == NO_PROFILE_LABEL else profile_name,
+        }
+
+    def _on_pause_toggle(self) -> None:
+        if not self._is_busy:
+            return
+        self._is_paused = not self._is_paused
+        if self._is_paused:
+            self._pause_event.clear()
+            self._pause_btn.configure(text="Wznów")
+            self._status_lbl.configure(text="Kopiowanie wstrzymane", text_color=theme.WARNING)
+        else:
+            self._pause_event.set()
+            self._pause_btn.configure(text="Wstrzymaj")
+            self._status_lbl.configure(text="Wznawianie kopiowania...", text_color=theme.PRIMARY)
+
+    def _on_cancel_click(self) -> None:
+        if not self._is_busy:
+            return
+        if messagebox.askyesno(
+            "Przerwać operację?",
+            "Czy na pewno chcesz przerwać bieżącą operację?\n"
+            "Dotychczas skopiowane pliki pozostaną bezpieczne i nienaruszone.",
+            parent=self,
+        ):
+            self._cancel_event.set()
+            self._pause_event.set()
+            self._status_lbl.configure(text="Przerywanie...", text_color=theme.DANGER)
+
+    # ------------------------------------------------------------------
+    # Wątki robocze (Worker Threads)
+    # ------------------------------------------------------------------
+    def _worker_scan_only(self, params: Dict[str, Any]) -> None:
+        try:
+            summary = scan_folders(
+                source_dir=params["source_dir"],
+                dest_dir=params["dest_dir"],
+                mode=params["mode"],
+                ignore_system_files=params["ignore_system_files"],
+                custom_excludes=params["custom_excludes"],
+                time_tolerance_sec=params["time_tolerance_sec"],
+                compare_hash_on_same_meta=params["compare_hash_on_same_meta"],
+                cancel_event=self._cancel_event,
+                on_progress=lambda cnt, rel: self._ui_queue.put(("scan_progress", (cnt, rel))),
+            )
+            self._ui_queue.put(("scan_done", (summary, self._cancel_event.is_set())))
+        except Exception as exc:
+            self._ui_queue.put(("worker_error", str(exc)))
+
+    def _worker_run_backup(
+        self, params: Dict[str, Any], precomputed_plan: Optional[ScanSummary]
+    ) -> None:
+        try:
+            plan = precomputed_plan
+            if plan is None:
+                plan = scan_folders(
+                    source_dir=params["source_dir"],
+                    dest_dir=params["dest_dir"],
+                    mode=params["mode"],
+                    ignore_system_files=params["ignore_system_files"],
+                    custom_excludes=params["custom_excludes"],
+                    time_tolerance_sec=params["time_tolerance_sec"],
+                    compare_hash_on_same_meta=params["compare_hash_on_same_meta"],
+                    cancel_event=self._cancel_event,
+                    on_progress=lambda cnt, rel: self._ui_queue.put(
+                        ("scan_progress", (cnt, rel))
+                    ),
+                )
+                if self._cancel_event.is_set():
+                    self._ui_queue.put(("backup_cancelled_during_scan", None))
+                    return
+
+                # Sprawdź wolne miejsce przed zapisem pierwszego bajtu
+                if plan.has_enough_space is False:
+                    resp_q: "queue.Queue[bool]" = queue.Queue(maxsize=1)
+                    self._ui_queue.put(("low_space_prompt", (plan, resp_q)))
+                    proceed = resp_q.get()
+                    if not proceed:
+                        self._ui_queue.put(("backup_cancelled_during_scan", None))
+                        return
+
+            def resolve_conflict_on_ui(info: ConflictPromptInfo) -> ConflictResolution:
+                resp_q: "queue.Queue[ConflictResolution]" = queue.Queue(maxsize=1)
+                self._ui_queue.put(("conflict_prompt", (info, resp_q)))
+                return resp_q.get()
+
+            result = execute_backup(
+                plan=plan,
+                verify_after_copy=params["verify_after_copy"],
+                time_tolerance_sec=params["time_tolerance_sec"],
+                conflict_resolver=resolve_conflict_on_ui,
+                progress_callback=lambda prog: self._ui_queue.put(("copy_progress", prog)),
+                cancel_event=self._cancel_event,
+                pause_event=self._pause_event,
+            )
+
+            try:
+                write_session_report(result, profile_name=params["profile_name"])
+            except OSError:
+                pass
+
+            self._ui_queue.put(("backup_done", result))
+        except Exception as exc:
+            self._ui_queue.put(("worker_error", str(exc)))
+
+    # ------------------------------------------------------------------
+    # Obsługa komunikatów z kolejki w wątku UI
+    # ------------------------------------------------------------------
+    def _poll_ui_queue(self) -> None:
+        if not self.winfo_exists():
+            return
+        try:
+            while True:
+                event_type, payload = self._ui_queue.get_nowait()
+                self._handle_ui_event(event_type, payload)
+        except queue.Empty:
+            pass
+        self._poll_job_id = self.after(50, self._poll_ui_queue)
+
+    def _handle_ui_event(self, event_type: str, payload: Any) -> None:
+        if event_type == "scan_progress":
+            cnt, rel = payload
+            self._status_lbl.configure(
+                text=f"Skanowanie folderów... znaleziono plików: {cnt}",
+                text_color=theme.PRIMARY,
+            )
+            if rel:
+                self._current_file_lbl.configure(
+                    text=f"Sprawdzanie: {truncate_middle(rel, 76)}"
+                )
+
+        elif event_type == "scan_done":
+            summary, cancelled = payload
+            self._progress_bar.stop()
+            self._progress_bar.configure(mode="determinate")
+            self._progress_bar.set(0.0)
+            self._set_busy(False)
+            if cancelled:
+                self._status_lbl.configure(text="Skanowanie przerwane", text_color=theme.WARNING)
+                self._percent_lbl.configure(text="—")
+                return
+
+            self._status_lbl.configure(text="Podgląd gotowy", text_color=theme.TEXT_PRIMARY)
+            self._percent_lbl.configure(text="Podgląd")
+            self._metrics_lbl.configure(
+                text=(
+                    f"Do skopiowania: {summary.planned_transfer_count} plików "
+                    f"({format_bytes(summary.planned_transfer_bytes)})  •  "
+                    f"Pominięte: {summary.skip_count}"
+                )
+            )
+            self._current_file_lbl.configure(text="Bieżący plik: —")
+
+            dialog = PreviewDialog(self, summary)
+            self.wait_window(dialog)
+            if dialog.start_confirmed:
+                self._start_backup_pipeline(precomputed_plan=summary)
+
+        elif event_type == "low_space_prompt":
+            plan, resp_q = payload
+            proceed = messagebox.askyesno(
+                "Za mało miejsca na dysku docelowym",
+                f"Do skopiowania jest ok. {format_bytes(plan.planned_transfer_bytes)}, "
+                f"a na dysku docelowym pozostało {format_bytes(plan.dest_free_bytes)}.\n\n"
+                "Kopiowanie może się nie powieść dla części plików.\n"
+                "Czy mimo to chcesz spróbować kontynuować?",
+                parent=self,
+            )
+            resp_q.put(proceed)
+
+        elif event_type == "conflict_prompt":
+            info, resp_q = payload
+            resolution = ask_conflict_resolution(self, info)
+            resp_q.put(resolution)
+
+        elif event_type == "copy_progress":
+            prog: CopyProgress = payload
+            pct = prog.percent
+            self._progress_bar.set(pct / 100.0)
+            self._percent_lbl.configure(text=f"{int(round(pct))}%")
+
+            if prog.phase == "paused":
+                self._status_lbl.configure(text="Kopiowanie wstrzymane", text_color=theme.WARNING)
+            elif prog.phase == "verifying":
+                self._status_lbl.configure(
+                    text=f"Weryfikacja SHA-256 ({prog.files_processed + 1} / {prog.files_total})...",
+                    text_color=theme.PRIMARY,
+                )
+            elif prog.phase == "copying":
+                self._status_lbl.configure(
+                    text=f"Kopiowanie plików ({prog.files_processed} / {prog.files_total})...",
+                    text_color=theme.PRIMARY,
+                )
+
+            self._metrics_lbl.configure(
+                text=(
+                    f"Prędkość: {format_speed(prog.speed_bps)}   •   "
+                    f"Pozostało: {format_duration(prog.eta_seconds)}   •   "
+                    f"Dane: {format_bytes(prog.bytes_transferred)} / {format_bytes(prog.bytes_total)}"
+                )
+            )
+            if prog.current_file:
+                self._current_file_lbl.configure(
+                    text=f"Bieżący plik: {truncate_middle(prog.current_file, 76)}"
+                )
+
+            counter_parts = [
+                f"Nowe: {prog.copied_new}",
+                f"Zastąpione: {prog.overwritten}",
+            ]
+            if prog.kept_both > 0:
+                counter_parts.append(f"Zachowane oba: {prog.kept_both}")
+            counter_parts.extend(
+                [f"Pominięte: {prog.skipped}", f"Błędy: {prog.errors_count}"]
+            )
+            self._counters_lbl.configure(text="   |   ".join(counter_parts))
+
+        elif event_type == "backup_cancelled_during_scan":
+            self._set_busy(False)
+            self._progress_bar.set(0.0)
+            self._percent_lbl.configure(text="0%")
+            self._status_lbl.configure(
+                text="Operacja przerwana przed kopiowaniem", text_color=theme.WARNING
+            )
+            self._current_file_lbl.configure(text="Bieżący plik: —")
+
+        elif event_type == "backup_done":
+            result: CopyResult = payload
+            self._set_busy(False)
+            self._last_log_path = result.log_path
+            self._last_dest_path = result.dest_dir
+
+            if result.cancelled:
+                self._progress_bar.configure(progress_color=theme.WARNING)
+                self._status_lbl.configure(
+                    text=f"Kopiowanie przerwane przez użytkownika ({format_duration(result.duration_sec)})",
+                    text_color=theme.WARNING,
+                )
+            elif result.errors:
+                self._progress_bar.set(1.0)
+                self._percent_lbl.configure(text="100%")
+                self._progress_bar.configure(progress_color=theme.WARNING)
+                self._status_lbl.configure(
+                    text=(
+                        f"Zakończono z błędami ({len(result.errors)}) — "
+                        f"czas: {format_duration(result.duration_sec)}"
+                    ),
+                    text_color=theme.WARNING,
+                )
+            else:
+                self._progress_bar.set(1.0)
+                self._percent_lbl.configure(text="100%")
+                self._progress_bar.configure(progress_color=theme.SUCCESS_BTN)
+                self._status_lbl.configure(
+                    text=f"Zakończono pomyślnie! Czas: {format_duration(result.duration_sec)}",
+                    text_color=theme.SUCCESS,
+                )
+
+            self._metrics_lbl.configure(
+                text=(
+                    f"Skopiowano łącznie: {result.total_transferred_files} plików "
+                    f"({format_bytes(result.bytes_copied)})   •   "
+                    f"Pominięto: {result.skipped}"
+                )
+            )
+            self._current_file_lbl.configure(
+                text=(
+                    f"Raport zapisano w: {truncate_middle(str(result.log_path), 72)}"
+                    if result.log_path
+                    else "Gotowe."
+                )
+            )
+
+            counter_parts = [
+                f"Nowe: {result.copied_new}",
+                f"Zastąpione: {result.overwritten}",
+            ]
+            if result.kept_both > 0:
+                counter_parts.append(f"Zachowane oba: {result.kept_both}")
+            counter_parts.extend(
+                [f"Pominięte: {result.skipped}", f"Błędy: {len(result.errors)}"]
+            )
+            self._counters_lbl.configure(text="   |   ".join(counter_parts))
+
+            if result.log_path and result.log_path.exists():
+                self._open_report_btn.pack(side="right", padx=(8, 0))
+            if result.dest_dir.exists():
+                self._open_dest_btn.pack(side="right")
+
+            self._show_finish_summary_popup(result)
+
+        elif event_type == "worker_error":
+            self._progress_bar.stop()
+            self._progress_bar.configure(mode="determinate")
+            self._set_busy(False)
+            self._status_lbl.configure(text="Wystąpił nieoczekiwany błąd", text_color=theme.DANGER)
+            messagebox.showerror(
+                "Błąd operacji",
+                f"Wystąpił błąd podczas pracy programu:\n\n{payload}",
+                parent=self,
+            )
+
+    def _show_finish_summary_popup(self, result: CopyResult) -> None:
+        lines = [
+            f"Nowe skopiowane pliki: {result.copied_new}",
+            f"Zastąpione / zaktualizowane: {result.overwritten}",
+        ]
+        if result.kept_both > 0:
+            lines.append(f"Zachowane obie wersje: {result.kept_both}")
+        lines.extend(
+            [
+                f"Pominięte (bez zmian): {result.skipped}",
+                f"Skopiowano danych: {format_bytes(result.bytes_copied)}",
+                f"Czas trwania: {format_duration(result.duration_sec)}",
+            ]
+        )
+        if result.errors:
+            lines.append("")
+            lines.append(
+                f"Uwaga: {len(result.errors)} plików nie udało się skopiować "
+                "(np. były otwarte w innym programie). Szczegóły znajdziesz w raporcie."
+            )
+            messagebox.showwarning("Kopiowanie zakończone z uwagami", "\n".join(lines), parent=self)
+        elif result.cancelled:
+            messagebox.showinfo("Kopiowanie przerwane", "\n".join(lines), parent=self)
+        else:
+            messagebox.showinfo("Kopia zapasowa gotowa!", "\n".join(lines), parent=self)
+
+    def _on_open_report(self) -> None:
+        if self._last_log_path and self._last_log_path.exists():
+            open_path_in_os(self._last_log_path)
+
+    def _on_open_dest(self) -> None:
+        if self._last_dest_path and self._last_dest_path.exists():
+            open_path_in_os(self._last_dest_path)
+
+    def destroy(self) -> None:
+        if self._poll_job_id is not None:
+            try:
+                self.after_cancel(self._poll_job_id)
+            except tk.TclError:
+                pass
+            self._poll_job_id = None
+        super().destroy()
+
+    def _on_close_app(self) -> None:
+        if self._is_busy:
+            if not messagebox.askyesno(
+                "Kopiowanie w trakcie",
+                "Kopiowanie jeszcze trwa. Czy na pewno chcesz przerwać i zamknąć program?\n"
+                "(Plik tymczasowy zostanie bezpiecznie posprzątany.)",
+                parent=self,
+            ):
+                return
+            self._cancel_event.set()
+            self._pause_event.set()
+        try:
+            self.config_manager.save_last_state(self._current_state_dict())
+        except OSError:
+            pass
+        self.destroy()
+
+
+def run_gui() -> None:
+    """Uruchamia graficzny interfejs KopiaPlus."""
+    app = KopiaPlusApp()
+    app.mainloop()

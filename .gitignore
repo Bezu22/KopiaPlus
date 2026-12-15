@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+*.spec
+logs/
+kopiaplus_config.json
+.kopiaplus_marker.json
+.venv/
+.venv_win7/
+venv/

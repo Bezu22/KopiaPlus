@@ -1,0 +1,1 @@
+"""Testy automatyczne aplikacji KopiaPlus."""

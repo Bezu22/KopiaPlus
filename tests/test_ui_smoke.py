@@ -14,6 +14,7 @@ from kopiaplus.config import ConfigManager
 from kopiaplus.models import ConflictMode, ConflictPromptInfo
 from kopiaplus.scanner import scan_folders
 from kopiaplus.ui.app_tk import (
+    ClassicAboutDialog,
     ClassicConflictDialog,
     ClassicPreviewDialog,
     ClassicProfileNameDialog,
@@ -23,7 +24,7 @@ from kopiaplus.utils import to_fs_path
 
 try:
     import customtkinter  # noqa: F401
-    from kopiaplus.ui.app import KopiaPlusApp, ProfileNameDialog
+    from kopiaplus.ui.app import AboutDialog, KopiaPlusApp, ProfileNameDialog
     from kopiaplus.ui.conflict_dialog import ConflictDialog
     from kopiaplus.ui.preview_dialog import PreviewDialog
 
@@ -109,6 +110,11 @@ class TestCompatAndUI(unittest.TestCase):
                 prof_dlg.update_idletasks()
                 prof_dlg._cancel()
 
+                about_dlg = AboutDialog(app)
+                about_dlg.withdraw()
+                about_dlg.update_idletasks()
+                about_dlg._close()
+
                 summary = scan_folders(src, dst, ConflictMode.UPDATE_NEWER)
                 preview = PreviewDialog(app, summary)
                 preview.withdraw()
@@ -164,6 +170,11 @@ class TestCompatAndUI(unittest.TestCase):
                 prof_dlg.withdraw()
                 prof_dlg.update_idletasks()
                 prof_dlg._cancel()
+
+                about_dlg = ClassicAboutDialog(app)
+                about_dlg.withdraw()
+                about_dlg.update_idletasks()
+                about_dlg._close()
 
                 summary = scan_folders(src, dst, ConflictMode.UPDATE_NEWER)
                 preview = ClassicPreviewDialog(app, summary)

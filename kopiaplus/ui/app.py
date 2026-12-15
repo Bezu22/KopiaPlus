@@ -14,8 +14,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import customtkinter as ctk
 
-from kopiaplus import __app_name__, __version__
-from kopiaplus.compat import apply_window_icon
+from kopiaplus import __app_name__, __author__, __copyright__, __version__
+from kopiaplus.compat import apply_window_icon, get_resource_path, get_system_summary
 from kopiaplus.config import (
     ConfigManager,
     create_drive_marker,
@@ -68,6 +68,119 @@ def _ctk_dpi_scale(window: tk.Misc) -> float:
         return scale if scale > 0.5 else 1.0
     except Exception:
         return 1.0
+
+
+class AboutDialog(ctk.CTkToplevel):
+    """Okno 'O programie' z wersją, autorem i szybkim dostępem do instrukcji PDF."""
+
+    def __init__(self, master: tk.Misc) -> None:
+        super().__init__(master)
+        self.title(f"O programie — {__app_name__}")
+        self.configure(fg_color=theme.BG_APP)
+        self.resizable(False, False)
+        self.transient(master)
+        self.grab_set()
+        apply_window_icon(self, is_ctk=True)
+
+        box = ctk.CTkFrame(self, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=20, pady=18)
+
+        card = ctk.CTkFrame(
+            box,
+            fg_color=theme.BG_CARD,
+            corner_radius=12,
+            border_width=1,
+            border_color=theme.BORDER_DEFAULT,
+        )
+        card.pack(fill="x", pady=(0, 14))
+
+        ctk.CTkLabel(
+            card,
+            text=f"{__app_name__}  v{__version__}",
+            font=(theme.FONT_FAMILY, 19, "bold"),
+            text_color=theme.PRIMARY,
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(14, 2))
+
+        ctk.CTkLabel(
+            card,
+            text=f"Autor: {__author__}   •   {__copyright__}",
+            font=(theme.FONT_FAMILY, 12, "bold"),
+            text_color=theme.TEXT_PRIMARY,
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(0, 8))
+
+        ctk.CTkLabel(
+            card,
+            text=(
+                "Bezpieczna i prosta archiwizacja plików 1:1. "
+                "Pliki źródłowe są wyłącznie odczytywane, program nigdy nie usuwa "
+                "plików z kopii, a każdy zapis odbywa się atomowo."
+            ),
+            font=(theme.FONT_FAMILY, 12),
+            text_color=theme.TEXT_SECONDARY,
+            anchor="w",
+            justify="left",
+            wraplength=390,
+        ).pack(fill="x", padx=16, pady=(0, 10))
+
+        ctk.CTkLabel(
+            card,
+            text=f"Środowisko: {get_system_summary()}",
+            font=(theme.FONT_FAMILY, 11),
+            text_color=theme.TEXT_MUTED,
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(0, 14))
+
+        btns = ctk.CTkFrame(box, fg_color="transparent")
+        btns.pack(fill="x")
+
+        manual_path = (
+            get_resource_path("INSTRUKCJA_KopiaPlus.pdf")
+            or get_resource_path("INSTRUKCJA.md")
+        )
+        if manual_path is not None:
+            ctk.CTkButton(
+                btns,
+                text="Otwórz instrukcję (PDF)",
+                height=34,
+                font=(theme.FONT_FAMILY, 12, "bold"),
+                fg_color=theme.INFO_BG,
+                hover_color="#B8CEE9",
+                text_color=theme.INFO,
+                border_width=1,
+                border_color=theme.INFO_BORDER,
+                corner_radius=8,
+                command=lambda p=manual_path: open_path_in_os(p),
+            ).pack(side="left")
+
+        ctk.CTkButton(
+            btns,
+            text="Zamknij",
+            height=34,
+            width=100,
+            font=(theme.FONT_FAMILY, 12, "bold"),
+            fg_color=theme.NEUTRAL_BTN,
+            hover_color=theme.NEUTRAL_BTN_HOVER,
+            text_color=theme.NEUTRAL_BTN_TEXT,
+            corner_radius=8,
+            command=self._close,
+        ).pack(side="right")
+
+        self.bind("<Escape>", lambda _e: self._close())
+        self.update_idletasks()
+        scale = _ctk_dpi_scale(self)
+        eff_w = max(480, int(self.winfo_screenwidth() / scale))
+        eff_h = max(340, int(self.winfo_screenheight() / scale))
+        w = min(460, eff_w - 40)
+        h = 265
+        x = max(12, (eff_w - w) // 2)
+        y = max(12, (eff_h - h) // 2)
+        self.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _close(self) -> None:
+        self.grab_release()
+        self.destroy()
 
 
 class ProfileNameDialog(ctk.CTkToplevel):
@@ -283,7 +396,7 @@ class KopiaPlusApp(ctk.CTk):
         super().__init__()
 
         self.config_manager = config_manager or ConfigManager()
-        self.title(f"{__app_name__} — Bezpieczna kopia zapasowa")
+        self.title(f"{__app_name__} v{__version__} — Bezpieczna kopia zapasowa")
         self.configure(fg_color=theme.BG_APP)
         self._configure_dpi_safe_geometry()
         self.protocol("WM_DELETE_WINDOW", self._on_close_app)
@@ -379,6 +492,19 @@ class KopiaPlusApp(ctk.CTk):
 
         ctk.CTkButton(
             top_row1,
+            text="O programie",
+            height=34,
+            width=104,
+            font=(theme.FONT_FAMILY, 12),
+            fg_color=theme.NEUTRAL_BTN,
+            hover_color=theme.NEUTRAL_BTN_HOVER,
+            text_color=theme.NEUTRAL_BTN_TEXT,
+            corner_radius=8,
+            command=self._on_about_click,
+        ).pack(side="right", padx=(6, 0))
+
+        ctk.CTkButton(
+            top_row1,
             text="Raporty",
             height=34,
             width=92,
@@ -449,6 +575,23 @@ class KopiaPlusApp(ctk.CTk):
             command=self._on_delete_profile,
         )
         self._delete_profile_btn.pack(side="left")
+
+        # Dyskretna stopka z wersją i autorem przypięta u dołu okna
+        footer_bar = ctk.CTkFrame(
+            self,
+            fg_color=theme.BG_HEADER,
+            corner_radius=0,
+            border_width=1,
+            border_color=theme.BORDER_DEFAULT,
+        )
+        footer_bar.pack(fill="x", side="bottom")
+        ctk.CTkLabel(
+            footer_bar,
+            text=f"{__app_name__} v{__version__}   •   Autor: {__author__}",
+            font=(theme.FONT_FAMILY, 11),
+            text_color=theme.TEXT_MUTED,
+            anchor="e",
+        ).pack(fill="x", padx=18, pady=4)
 
         # Główny przewijany obszar roboczy
         self._scroll = ctk.CTkScrollableFrame(
@@ -1798,6 +1941,10 @@ class KopiaPlusApp(ctk.CTk):
             messagebox.showinfo("Kopiowanie przerwane", "\n".join(lines), parent=self)
         else:
             messagebox.showinfo("Kopia zapasowa gotowa!", "\n".join(lines), parent=self)
+
+    def _on_about_click(self) -> None:
+        dlg = AboutDialog(self)
+        self.wait_window(dlg)
 
     def _on_open_report(self) -> None:
         if self._last_log_path and self._last_log_path.exists():

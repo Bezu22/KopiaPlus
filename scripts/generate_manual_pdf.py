@@ -24,7 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from kopiaplus import __app_name__, __version__
+from kopiaplus import __app_name__, __author__, __version__
 from kopiaplus.compat import configure_dpi_awareness
 from kopiaplus.config import ConfigManager
 from kopiaplus.models import (
@@ -392,7 +392,7 @@ class ManualPDF(FPDF):
         self.cell(
             0,
             5.5,
-            f"KopiaPlus — Bezpieczna kopia zapasowa plików 1:1    |    Strona {self.page_no()} z {{nb}}",
+            f"{__app_name__} v{__version__}  •  Autor: {__author__}    |    Strona {self.page_no()} z {{nb}}",
             align="C",
         )
 
@@ -519,6 +519,10 @@ def _prepare_logo_png(tmp_dir: Path) -> Optional[Path]:
 
 def build_pdf_manual(shots: Dict[str, Path], output_pdf: Path, tmp_dir: Path) -> None:
     pdf = ManualPDF()
+    pdf.set_title(f"{__app_name__} v{__version__} — Instrukcja obsługi")
+    pdf.set_author(__author__)
+    pdf.set_creator(f"{__app_name__} v{__version__}")
+    pdf.set_subject("Ilustrowana instrukcja archiwizacji plików KopiaPlus")
     pdf.set_margins(16, 14, 16)
 
     # =========================================================================
@@ -555,7 +559,11 @@ def build_pdf_manual(shots: Dict[str, Path], output_pdf: Path, tmp_dir: Path) ->
     pdf.set_xy(text_left, banner_y + 21)
     pdf.set_font("Segoe", "I", 9)
     pdf.set_text_color(75, 89, 110)
-    pdf.cell(0, 5, f"Wersja programu: {__version__}   •   Zgodność: Windows 7 SP1, 8.1, 10 oraz 11")
+    pdf.cell(
+        0,
+        5,
+        f"Wersja: {__version__}   •   Autor: {__author__}   •   Zgodność: Windows 7 SP1, 8.1, 10 oraz 11",
+    )
 
     pdf.set_y(banner_y + banner_h + 6)
 

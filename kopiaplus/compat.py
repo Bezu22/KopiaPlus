@@ -78,7 +78,7 @@ def configure_dpi_awareness() -> None:
         pass
 
 
-def set_windows_app_id(app_id: str = "KopiaPlus.Backup.1.0") -> None:
+def set_windows_app_id(app_id: str = "KopiaPlus.Backup.1.1") -> None:
     """
     Ustawia identyfikator aplikacji w systemie Windows (Windows 7+),
     aby pasek zadań wyświetlał własną ikonę icon.ico zamiast domyślnej ikony Pythona.

@@ -6,6 +6,7 @@ import datetime
 from pathlib import Path
 from typing import List, Optional
 
+from kopiaplus import __app_name__, __author__, __version__
 from kopiaplus.compat import get_system_summary
 from kopiaplus.config import get_app_data_dir
 from kopiaplus.models import CopyResult, FileAction
@@ -48,7 +49,7 @@ def write_session_report(
             fh.write(line + "\n")
 
         write_line("========================================================================")
-        write_line("                        RAPORT KOPII ZAPASOWEJ — KopiaPlus")
+        write_line(f"          RAPORT KOPII ZAPASOWEJ — {__app_name__} v{__version__} ({__author__})")
         write_line("========================================================================")
         write_line(f"Status:              {status_text}")
         write_line(f"System:              {get_system_summary()}")

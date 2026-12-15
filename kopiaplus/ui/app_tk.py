@@ -19,8 +19,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Any, Dict, List, Optional, Tuple
 
-from kopiaplus import __app_name__, __version__
-from kopiaplus.compat import apply_window_icon
+from kopiaplus import __app_name__, __author__, __copyright__, __version__
+from kopiaplus.compat import apply_window_icon, get_resource_path, get_system_summary
 from kopiaplus.config import (
     ConfigManager,
     create_drive_marker,
@@ -162,6 +162,122 @@ def _configure_os_independent_ttk_styles(root: tk.Misc) -> None:
     root.option_add("*TCombobox*Listbox.foreground", theme.TEXT_PRIMARY)
     root.option_add("*TCombobox*Listbox.selectBackground", theme.BG_SELECTED)
     root.option_add("*TCombobox*Listbox.selectForeground", theme.TEXT_PRIMARY)
+
+
+class ClassicAboutDialog(tk.Toplevel):
+    """Okno 'O programie' w trybie klasycznym z wersją, autorem i otwieraniem instrukcji PDF."""
+
+    def __init__(self, master: tk.Misc) -> None:
+        super().__init__(master)
+        self.title(f"O programie — {__app_name__}")
+        self.configure(bg=theme.BG_APP)
+        self.resizable(False, False)
+        self.transient(master)
+        self.grab_set()
+        apply_window_icon(self, is_ctk=False)
+
+        box = tk.Frame(self, bg=theme.BG_APP)
+        box.pack(fill="both", expand=True, padx=16, pady=14)
+
+        card = tk.Frame(
+            box, bg=theme.BG_CARD, highlightbackground=theme.BORDER_DEFAULT, highlightthickness=1
+        )
+        card.pack(fill="x", pady=(0, 12))
+
+        tk.Label(
+            card,
+            text=f"{__app_name__}  v{__version__}",
+            font=(theme.FONT_FAMILY, 14, "bold"),
+            bg=theme.BG_CARD,
+            fg=theme.PRIMARY,
+            anchor="w",
+        ).pack(fill="x", padx=12, pady=(10, 2))
+
+        tk.Label(
+            card,
+            text=f"Autor: {__author__}   •   {__copyright__}",
+            font=(theme.FONT_FAMILY, 9, "bold"),
+            bg=theme.BG_CARD,
+            fg=theme.TEXT_PRIMARY,
+            anchor="w",
+        ).pack(fill="x", padx=12, pady=(0, 6))
+
+        tk.Label(
+            card,
+            text=(
+                "Bezpieczna i prosta archiwizacja plików 1:1. "
+                "Pliki źródłowe są wyłącznie odczytywane, program nigdy nie usuwa "
+                "plików z kopii, a każdy zapis odbywa się atomowo."
+            ),
+            font=(theme.FONT_FAMILY, 9),
+            bg=theme.BG_CARD,
+            fg=theme.TEXT_SECONDARY,
+            anchor="w",
+            justify="left",
+            wraplength=380,
+        ).pack(fill="x", padx=12, pady=(0, 8))
+
+        tk.Label(
+            card,
+            text=f"Środowisko: {get_system_summary()}",
+            font=(theme.FONT_FAMILY, 8),
+            bg=theme.BG_CARD,
+            fg=theme.TEXT_MUTED,
+            anchor="w",
+        ).pack(fill="x", padx=12, pady=(0, 10))
+
+        btns = tk.Frame(box, bg=theme.BG_APP)
+        btns.pack(fill="x")
+
+        manual_path = (
+            get_resource_path("INSTRUKCJA_KopiaPlus.pdf")
+            or get_resource_path("INSTRUKCJA.md")
+        )
+        if manual_path is not None:
+            tk.Button(
+                btns,
+                text="Otwórz instrukcję (PDF)",
+                font=(theme.FONT_FAMILY, 9, "bold"),
+                bg=theme.INFO_BG,
+                fg=theme.INFO,
+                activebackground="#B8CEE9",
+                activeforeground=theme.INFO,
+                relief="solid",
+                bd=1,
+                padx=10,
+                pady=5,
+                cursor="hand2",
+                command=lambda p=manual_path: open_path_in_os(p),
+            ).pack(side="left")
+
+        tk.Button(
+            btns,
+            text="Zamknij",
+            font=(theme.FONT_FAMILY, 9, "bold"),
+            bg=theme.NEUTRAL_BTN,
+            fg=theme.NEUTRAL_BTN_TEXT,
+            activebackground=theme.NEUTRAL_BTN_HOVER,
+            activeforeground=theme.NEUTRAL_BTN_TEXT,
+            relief="flat",
+            padx=14,
+            pady=5,
+            cursor="hand2",
+            command=self._close,
+        ).pack(side="right")
+
+        self.bind("<Escape>", lambda _e: self._close())
+        self.update_idletasks()
+        sw = self.winfo_screenwidth()
+        sh = self.winfo_screenheight()
+        w = min(440, max(340, sw - 40))
+        h = max(230, self.winfo_reqheight() + 8)
+        x = max(10, (sw - w) // 2)
+        y = max(10, (sh - h) // 2)
+        self.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _close(self) -> None:
+        self.grab_release()
+        self.destroy()
 
 
 class ClassicProfileNameDialog(tk.Toplevel):
@@ -978,7 +1094,7 @@ class KopiaPlusClassicApp(tk.Tk):
     def __init__(self, config_manager: Optional[ConfigManager] = None) -> None:
         super().__init__()
         self.config_manager = config_manager or ConfigManager()
-        self.title(f"{__app_name__} {__version__} — Bezpieczna kopia zapasowa (Tryb klasyczny)")
+        self.title(f"{__app_name__} v{__version__} — Bezpieczna kopia zapasowa (Tryb klasyczny)")
         self.configure(bg=theme.BG_APP)
         _configure_os_independent_ttk_styles(self)
 
@@ -1058,6 +1174,21 @@ class KopiaPlusClassicApp(tk.Tk):
 
         tk.Button(
             row1,
+            text="O programie",
+            font=(theme.FONT_FAMILY, 9),
+            bg=theme.NEUTRAL_BTN,
+            fg=theme.NEUTRAL_BTN_TEXT,
+            activebackground=theme.NEUTRAL_BTN_HOVER,
+            activeforeground=theme.NEUTRAL_BTN_TEXT,
+            relief="flat",
+            padx=10,
+            pady=4,
+            cursor="hand2",
+            command=self._on_about_click,
+        ).pack(side="right", padx=(6, 0))
+
+        tk.Button(
+            row1,
             text="Raporty",
             font=(theme.FONT_FAMILY, 9, "bold"),
             bg=theme.INFO_BG,
@@ -1126,6 +1257,22 @@ class KopiaPlusClassicApp(tk.Tk):
             command=self._on_delete_profile,
         )
         self._delete_profile_btn.pack(side="left")
+
+        # Dyskretna stopka z wersją i autorem
+        footer_bar = tk.Frame(
+            self, bg=theme.BG_HEADER, highlightbackground=theme.BORDER_DEFAULT, highlightthickness=1
+        )
+        footer_bar.pack(fill="x", side="bottom")
+        tk.Label(
+            footer_bar,
+            text=f"{__app_name__} v{__version__}   •   Autor: {__author__}",
+            font=(theme.FONT_FAMILY, 8),
+            bg=theme.BG_HEADER,
+            fg=theme.TEXT_MUTED,
+            anchor="e",
+            padx=16,
+            pady=3,
+        ).pack(fill="x")
 
         # Przewijalny kontener główny
         canvas_wrap = tk.Frame(self, bg=theme.BG_APP)
@@ -2307,6 +2454,10 @@ class KopiaPlusClassicApp(tk.Tk):
             self._set_busy(False)
             self._status_lbl.configure(text="Wystąpił błąd", fg=theme.DANGER)
             messagebox.showerror("Błąd operacji", str(payload), parent=self)
+
+    def _on_about_click(self) -> None:
+        dlg = ClassicAboutDialog(self)
+        self.wait_window(dlg)
 
     def _on_open_report(self) -> None:
         if self._last_log_path and self._last_log_path.exists():

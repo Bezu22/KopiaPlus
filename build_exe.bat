@@ -58,12 +58,17 @@ set "PDF_DATA="
 if exist "INSTRUKCJA_KopiaPlus.pdf" (
     set "PDF_DATA=--add-data INSTRUKCJA_KopiaPlus.pdf;."
 )
+set "VER_ARG="
+if exist "version_info.txt" (
+    set "VER_ARG=--version-file version_info.txt"
+)
 
 echo.
 echo Budowanie dist\KopiaPlus\KopiaPlus.exe ^(--onedir^)...
 %PY_CMD% -m PyInstaller --noconfirm --clean --onedir --windowed ^
     --name "KopiaPlus" ^
     %ICON_ARG% ^
+    %VER_ARG% ^
     %ICON_DATA% ^
     %DOC_DATA% ^
     %PDF_DATA% ^
